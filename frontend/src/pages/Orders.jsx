@@ -1,0 +1,144 @@
+import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import api, { getErrorMessage } from '../api/client';
+import { formatCurrency, formatDate, titleCase } from '../utils/format';
+
+export default function Orders() {
+  const location = useLocation();
+  const [orders, setOrders] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState(location.state?.message || '');
+
+  useEffect(() => {
+    let mounted = true;
+    async function load() {
+      try {
+        const { data } = await api.get('/api/orders');
+        if (!mounted) return;
+        const list = Array.isArray(data) ? data : data?.content || [];
+        setOrders(list);
+      } catch (e) {
+        if (mounted) setError(getErrorMessage(e, 'Failed to load orders.'));
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    }
+    load();
+    return () => { mounted = false; };
+  }, []);
+
+  const openDetail = async (orderId) => {
+    try {
+      const { data } = await api.get(`/api/orders/${orderId}`);
+      setSelected(data);
+    } catch (e) {
+      setError(getErrorMessage(e, 'Failed to load order details.'));
+    }
+  };
+
+  const cancel = async (orderId) => {
+    if (!window.confirm('Cancel this order?')) return;
+    try {
+      const { data } = await api.post(`/api/orders/${orderId}/cancel`, { reason: 'Cancelled by customer' });
+      setOrders((prev) => prev.map((o) => (o.orderId === orderId ? { ...o, status: data.status, paymentStatus: data.paymentStatus } : o)));
+      if (selected?.orderId === orderId) setSelected(data);
+      setNotice('Order cancelled.');
+    } catch (e) {
+      setError(getErrorMessage(e, 'Could not cancel order.'));
+    }
+  };
+
+  const statusPill = (s) => {
+    const v = (s || '').toLowerCase();
+    if (['delivered', 'paid'].includes(v)) return 'pill success';
+    if (['cancelled', 'failed', 'refunded'].includes(v)) return 'pill danger';
+    if (['shipped', 'processing'].includes(v)) return 'pill';
+    return 'pill warn';
+  };
+
+  if (loading) return <div className="spinner" />;
+
+  return (
+    <div>
+      <div className="page-header"><h1>My orders</h1></div>
+      {notice && <div className="alert success" style={{ marginBottom: '1rem' }}>{notice}</div>}
+      {error && <div className="alert error" style={{ marginBottom: '1rem' }}>{error}</div>}
+
+      {selected ? (
+        <div className="card"><div className="card-body">
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+            <div>
+              <button className="btn btn-secondary btn-sm" onClick={() => setSelected(null)} style={{ marginBottom: '.75rem' }}>← Back to orders</button>
+              <h2 style={{ margin: '0 0 .25rem' }}>Order #{selected.orderId}</h2>
+              <div className="muted">Placed {formatDate(selected.orderDate || selected.createdAt)}</div>
+            </div>
+            <div style={{ display: 'flex', gap: '.4rem', flexWrap: 'wrap', alignItems: 'start' }}>
+              <span className={statusPill(selected.status)}>{titleCase(selected.status)}</span>
+              <span className={statusPill(selected.paymentStatus)}>{titleCase(selected.paymentStatus)}</span>
+            </div>
+          </div>
+          <div className="section" style={{ marginTop: '1rem' }}>
+            <h3 style={{ marginBottom: '.5rem' }}>Items</h3>
+            <div className="table-wrap"><table>
+              <thead><tr><th>Product</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
+              <tbody>
+                {(selected.items || []).map((it) => (
+                  <tr key={it.itemId || it.productId}>
+                    <td>
+                      <div style={{ display: 'flex', gap: '.75rem', alignItems: 'center' }}>
+                        {it.imageUrl && <img src={it.imageUrl} alt="" style={{ width: 56, height: 56, objectFit: 'contain', border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }} />}
+                        <span>{it.productName}</span>
+                      </div>
+                    </td>
+                    <td>{it.quantity}</td>
+                    <td>{formatCurrency(it.pricePerUnit)}</td>
+                    <td>{formatCurrency(it.totalPrice)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          </div>
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', marginTop: '1rem' }}>
+            <div><h3 style={{ marginBottom: '.4rem' }}>Shipping</h3><div style={{ whiteSpace: 'pre-wrap' }} className="muted">{selected.shippingAddress}</div></div>
+            <div>
+              <h3 style={{ marginBottom: '.4rem' }}>Payment</h3>
+              <div className="muted">Method: {titleCase(selected.paymentMethod)}</div>
+              <div className="muted">Status: {titleCase(selected.paymentStatus)}</div>
+              {selected.trackingNumber && <div className="muted">Tracking: {selected.trackingNumber}{selected.carrier ? ` (${selected.carrier})` : ''}</div>}
+              <div className="summary-row total" style={{ marginTop: '.75rem' }}><span>Total</span><span>{formatCurrency(selected.totalAmount)}</span></div>
+            </div>
+          </div>
+          {['pending', 'processing'].includes((selected.status || '').toLowerCase()) && (
+            <div style={{ marginTop: '1rem' }}>
+              <button className="btn btn-danger btn-sm" onClick={() => cancel(selected.orderId)}>Cancel order</button>
+            </div>
+          )}
+        </div></div>
+      ) : !orders.length ? (
+        <div className="card"><div className="card-body empty">You have not placed any orders yet.</div></div>
+      ) : (
+        <div className="card"><div className="table-wrap"><table>
+          <thead><tr><th>Order</th><th>Date</th><th>Items</th><th>Total</th><th>Status</th><th>Payment</th><th></th></tr></thead>
+          <tbody>
+            {orders.map((o) => (
+              <tr key={o.orderId}>
+                <td>#{o.orderId}</td>
+                <td>{formatDate(o.orderDate)}</td>
+                <td>{o.itemCount ?? '-'}</td>
+                <td>{formatCurrency(o.totalAmount)}</td>
+                <td><span className={statusPill(o.status)}>{titleCase(o.status)}</span></td>
+                <td><span className={statusPill(o.paymentStatus)}>{titleCase(o.paymentStatus)}</span></td>
+                <td style={{ display: 'flex', gap: '.4rem' }}>
+                  <button className="btn btn-secondary btn-sm" onClick={() => openDetail(o.orderId)}>View</button>
+                  {['pending', 'processing'].includes((o.status || '').toLowerCase()) && <button className="btn btn-danger btn-sm" onClick={() => cancel(o.orderId)}>Cancel</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div></div>
+      )}
+    </div>
+  );
+}

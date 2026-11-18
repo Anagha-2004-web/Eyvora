@@ -1,0 +1,364 @@
+package com.eyvora.order.service;
+
+import com.eyvora.cart.dto.CheckoutLine;
+import com.eyvora.cart.dto.CheckoutSnapshot;
+import com.eyvora.cart.service.CartService;
+import com.eyvora.common.api.PageResponse;
+import com.eyvora.common.exception.ApiException;
+import com.eyvora.common.security.CurrentUser;
+import com.eyvora.common.util.Money;
+import com.eyvora.order.dto.AdminDashboardResponse;
+import com.eyvora.order.dto.OrderItemResponse;
+import com.eyvora.order.dto.OrderResponse;
+import com.eyvora.order.dto.OrderSummaryResponse;
+import com.eyvora.order.dto.PlaceOrderRequest;
+import com.eyvora.order.dto.UpdateOrderStatusRequest;
+import com.eyvora.order.dto.UpdatePaymentStatusRequest;
+import com.eyvora.order.entity.Order;
+import com.eyvora.order.entity.OrderItem;
+import com.eyvora.order.repository.OrderRepository;
+import com.eyvora.payment.entity.PaymentTransaction;
+import com.eyvora.payment.service.PaymentService;
+import com.eyvora.product.catalog.ProductCatalog;
+import com.eyvora.product.catalog.ProductSnapshot;
+import com.eyvora.product.repository.ProductRepository;
+import com.eyvora.user.repository.UserRepository;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class OrderService {
+
+    private static final Set<String> CANCELLABLE_STATUSES = Set.of(Order.STATUS_PENDING, Order.STATUS_PROCESSING);
+
+    private final OrderRepository orders;
+    private final CartService cartService;
+    private final ProductCatalog productCatalog;
+    private final PaymentService paymentService;
+    private final ProductRepository productRepository;
+    private final UserRepository userRepository;
+
+    public OrderService(OrderRepository orders, CartService cartService, ProductCatalog productCatalog,
+                        PaymentService paymentService, ProductRepository productRepository,
+                        UserRepository userRepository) {
+        this.orders = orders;
+        this.cartService = cartService;
+        this.productCatalog = productCatalog;
+        this.paymentService = paymentService;
+        this.productRepository = productRepository;
+        this.userRepository = userRepository;
+    }
+
+    @Transactional
+    public OrderResponse place(PlaceOrderRequest request) {
+        Integer uid = CurrentUser.uid();
+        if ("razorpay".equalsIgnoreCase(request.paymentMethod())) {
+            return placeOnline(uid, request);
+        }
+        return placeCod(uid, request);
+    }
+
+    private OrderResponse placeCod(Integer uid, PlaceOrderRequest request) {
+        CheckoutSnapshot snapshot = cartService.createCheckoutSnapshot(uid);
+        Order order = buildOrder(uid, snapshot, "cod", Order.PAYMENT_UNPAID, request);
+        order.setStatus(Order.STATUS_PENDING);
+        Order saved = persistOrderWithStock(order, snapshot.items(), uid);
+        return toDetail(saved, snapshot.items());
+    }
+
+    private OrderResponse placeOnline(Integer uid, PlaceOrderRequest request) {
+        if (request.razorpayOrderId() == null || request.razorpayOrderId().isBlank()) {
+            throw ApiException.badRequest("Verified Razorpay order id is required for online payment.");
+        }
+        String razorpayOrderId = request.razorpayOrderId().trim();
+        PaymentTransaction tx = paymentService.requirePaidOwnedUnused(razorpayOrderId, uid);
+        CheckoutSnapshot snapshot = paymentService.readSnapshot(tx);
+        if (snapshot == null || snapshot.items() == null || snapshot.items().isEmpty()) {
+            throw ApiException.conflict("Checkout details for this payment could not be found. Please try again.");
+        }
+
+        // Ensure current cart still matches the paid snapshot (items, qty, amount) to avoid mismatched fulfillment.
+        CheckoutSnapshot current = cartService.createCheckoutSnapshot(uid);
+        if (!sameCheckout(snapshot, current)) {
+            throw ApiException.conflict("Your cart has changed since payment. Please contact support if payment was captured.");
+        }
+
+        // Final stock/price guard at order creation time.
+        validateSnapshotAgainstCatalog(snapshot);
+
+        Order order = buildOrder(uid, snapshot, "razorpay", Order.PAYMENT_PAID, request);
+        order.setStatus(Order.STATUS_PROCESSING);
+        Order saved = persistOrderWithStock(order, snapshot.items(), uid);
+        paymentService.attachOrder(razorpayOrderId, uid, saved.getOrderId());
+        return toDetail(saved, snapshot.items());
+    }
+
+    private Order buildOrder(Integer uid, CheckoutSnapshot snapshot, String paymentMethod,
+                             String paymentStatus, PlaceOrderRequest request) {
+        Order order = new Order();
+        order.setUserUid(uid);
+        order.setTotalAmount(Money.amount(snapshot.subtotal()));
+        order.setPaymentMethod(paymentMethod);
+        order.setPaymentStatus(paymentStatus);
+        order.setShippingAddress(request.shipping().toText());
+        order.setOrderDate(LocalDateTime.now());
+        return order;
+    }
+
+    private Order persistOrderWithStock(Order order, List<CheckoutLine> lines, Integer uid) {
+        // Reserve stock first to fail fast on race conditions.
+        for (CheckoutLine line : lines) {
+            productCatalog.reserveStock(line.productId(), line.quantity());
+        }
+        for (CheckoutLine line : lines) {
+            OrderItem item = new OrderItem();
+            item.setOrder(order);
+            item.setProductPid(line.productId());
+            item.setQuantity(line.quantity());
+            item.setPricePerUnit(Money.amount(line.unitPrice()));
+            item.setTotalPrice(Money.amount(line.lineTotal()));
+            order.getItems().add(item);
+        }
+        Order saved = orders.save(order);
+        cartService.clearMyCart();
+        return saved;
+    }
+
+    private void validateSnapshotAgainstCatalog(CheckoutSnapshot snapshot) {
+        Map<Integer, ProductSnapshot> products = productCatalog.snapshots(
+                snapshot.items().stream().map(CheckoutLine::productId).distinct().toList());
+        for (CheckoutLine line : snapshot.items()) {
+            ProductSnapshot p = products.get(line.productId());
+            if (p == null || !p.active()) {
+                throw ApiException.conflict("Product '" + line.name() + "' is no longer available.");
+            }
+            if (p.price() == null || Money.amount(p.price()).compareTo(Money.amount(line.unitPrice())) != 0) {
+                throw ApiException.conflict("Product pricing changed for '" + line.name() + "'. Please place a new order.");
+            }
+            int stock = p.stock() == null ? 0 : p.stock();
+            if (stock < line.quantity()) {
+                throw ApiException.conflict("Insufficient stock for '" + line.name() + "'.");
+            }
+        }
+    }
+
+    private boolean sameCheckout(CheckoutSnapshot a, CheckoutSnapshot b) {
+        if (a == null || b == null) return false;
+        if (Money.amount(a.subtotal()).compareTo(Money.amount(b.subtotal())) != 0) return false;
+        if (a.items().size() != b.items().size()) return false;
+        Map<Integer, CheckoutLine> byProduct = b.items().stream()
+                .collect(java.util.stream.Collectors.toMap(CheckoutLine::productId, l -> l, (x, y) -> x));
+        for (CheckoutLine line : a.items()) {
+            CheckoutLine other = byProduct.get(line.productId());
+            if (other == null) return false;
+            if (!line.quantity().equals(other.quantity())) return false;
+            if (Money.amount(line.unitPrice()).compareTo(Money.amount(other.unitPrice())) != 0) return false;
+        }
+        return true;
+    }
+
+    @Transactional(readOnly = true)
+    public List<OrderSummaryResponse> myOrders() {
+        Integer uid = CurrentUser.uid();
+        return orders.findByUserUidOrderByOrderIdDesc(uid).stream().map(this::toSummary).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public OrderResponse myOrder(Integer orderId) {
+        Integer uid = CurrentUser.uid();
+        Order order = orders.findDetailForUser(orderId, uid)
+                .orElseThrow(() -> ApiException.notFound("Order not found."));
+        return toDetail(order, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<OrderSummaryResponse> adminOrders(String status, int page, int size) {
+        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100));
+        Page<Order> result = (status == null || status.isBlank())
+                ? orders.findAllByOrderByOrderIdDesc(pageable)
+                : orders.findByStatusOrderByOrderIdDesc(status.trim().toLowerCase(), pageable);
+        return PageResponse.from(result.map(this::toSummary));
+    }
+
+    @Transactional(readOnly = true)
+    public OrderResponse adminOrder(Integer orderId) {
+        Order order = orders.findDetailById(orderId)
+                .orElseThrow(() -> ApiException.notFound("Order not found."));
+        return toDetail(order, null);
+    }
+
+    @Transactional
+    public OrderResponse adminUpdateStatus(Integer orderId, UpdateOrderStatusRequest request) {
+        Order order = orders.findDetailById(orderId)
+                .orElseThrow(() -> ApiException.notFound("Order not found."));
+        String newStatus = request.status().trim().toLowerCase();
+        String oldStatus = order.getStatus() == null ? Order.STATUS_PENDING : order.getStatus();
+
+        if (Order.STATUS_CANCELLED.equals(newStatus) && !Order.STATUS_CANCELLED.equals(oldStatus)) {
+            cancelOrder(order, request.cancellationReason() == null ? "Cancelled by administrator." : request.cancellationReason());
+        } else {
+            order.setStatus(newStatus);
+            if (Order.STATUS_DELIVERED.equals(newStatus)) {
+                order.setDeliveredAt(LocalDateTime.now());
+                if ("cod".equalsIgnoreCase(order.getPaymentMethod()) && Order.PAYMENT_UNPAID.equals(order.getPaymentStatus())) {
+                    order.setPaymentStatus(Order.PAYMENT_PAID);
+                }
+            }
+            if (request.trackingNumber() != null) order.setTrackingNumber(trimTo(request.trackingNumber(), 80));
+            if (request.carrier() != null) order.setCarrier(trimTo(request.carrier(), 60));
+            if (request.cancellationReason() != null) order.setCancellationReason(trimTo(request.cancellationReason(), 255));
+        }
+        return toDetail(orders.save(order), null);
+    }
+
+    @Transactional
+    public OrderResponse cancelMyOrder(Integer orderId, String reason) {
+        Integer uid = CurrentUser.uid();
+        Order order = orders.findDetailForUser(orderId, uid)
+                .orElseThrow(() -> ApiException.notFound("Order not found."));
+        String status = order.getStatus() == null ? Order.STATUS_PENDING : order.getStatus();
+        if (!CANCELLABLE_STATUSES.contains(status)) {
+            throw ApiException.conflict("This order can no longer be cancelled.");
+        }
+        cancelOrder(order, (reason == null || reason.isBlank()) ? "Cancelled by customer." : reason.trim());
+        return toDetail(orders.save(order), null);
+    }
+
+    private void cancelOrder(Order order, String reason) {
+        String old = order.getStatus() == null ? Order.STATUS_PENDING : order.getStatus();
+        if (Order.STATUS_CANCELLED.equals(old)) {
+            return;
+        }
+        // Restore stock
+        if (order.getItems() != null) {
+            for (OrderItem item : order.getItems()) {
+                productCatalog.releaseStock(item.getProductPid(), item.getQuantity());
+            }
+        }
+        order.setStatus(Order.STATUS_CANCELLED);
+        order.setCancelledAt(LocalDateTime.now());
+        String safeReason = trimTo(reason, 255);
+        if (Order.PAYMENT_PAID.equals(order.getPaymentStatus())) {
+            // The payment was captured. Refunds are processed at the gateway (or manually in
+            // test mode); until that is confirmed the payment stays 'paid' and the order
+            // records that a refund is outstanding. Admins mark 'refunded' after processing.
+            String note = "Refund due for captured payment.";
+            safeReason = safeReason == null ? note : trimTo(safeReason + " " + note, 255);
+        }
+        order.setCancellationReason(safeReason);
+    }
+
+    @Transactional
+    public OrderResponse adminUpdatePaymentStatus(Integer orderId, UpdatePaymentStatusRequest request) {
+        Order order = orders.findDetailById(orderId)
+                .orElseThrow(() -> ApiException.notFound("Order not found."));
+        String target = request.paymentStatus().trim().toLowerCase();
+        String current = order.getPaymentStatus() == null ? Order.PAYMENT_UNPAID : order.getPaymentStatus();
+
+        if (Order.PAYMENT_REFUNDED.equals(target) && !Order.PAYMENT_PAID.equals(current)) {
+            throw ApiException.conflict("Only captured (paid) payments can be marked as refunded.");
+        }
+        if (Order.PAYMENT_PAID.equals(target) && !Order.PAYMENT_UNPAID.equals(current) && !Order.PAYMENT_FAILED.equals(current)) {
+            throw ApiException.conflict("This payment cannot be marked as paid from its current state.");
+        }
+        order.setPaymentStatus(target);
+        return toDetail(orders.save(order), null);
+    }
+
+    @Transactional(readOnly = true)
+    public AdminDashboardResponse dashboard() {
+        long totalProducts = productRepository.count();
+        long activeProducts = productRepository.count((root, q, cb) -> cb.isTrue(root.get("active")));
+        long totalUsers = userRepository.count();
+        long totalOrders = orders.count();
+        return new AdminDashboardResponse(
+                totalProducts,
+                activeProducts,
+                totalUsers,
+                totalOrders,
+                orders.countByStatus(Order.STATUS_PENDING),
+                orders.countByStatus(Order.STATUS_PROCESSING),
+                orders.countByStatus(Order.STATUS_SHIPPED),
+                orders.countByStatus(Order.STATUS_DELIVERED),
+                orders.countByStatus(Order.STATUS_CANCELLED),
+                Money.amount(orders.sumPaidRevenue())
+        );
+    }
+
+    public OrderSummaryResponse toSummary(Order order) {
+        int count = order.getItems() == null ? 0 : order.getItems().size();
+        return new OrderSummaryResponse(
+                order.getOrderId(),
+                Money.amount(order.getTotalAmount()),
+                order.getStatus(),
+                order.getPaymentStatus(),
+                order.getPaymentMethod(),
+                order.getOrderDate() != null ? order.getOrderDate() : order.getCreatedAt(),
+                count
+        );
+    }
+
+    public OrderResponse toDetail(Order order, List<CheckoutLine> knownLines) {
+        List<OrderItemResponse> itemResponses = new ArrayList<>();
+        if (order.getItems() != null && !order.getItems().isEmpty()) {
+            List<Integer> pids = order.getItems().stream().map(OrderItem::getProductPid).distinct().toList();
+            Map<Integer, ProductSnapshot> snapshots = productCatalog.snapshots(pids);
+            for (OrderItem item : order.getItems()) {
+                ProductSnapshot snap = snapshots.get(item.getProductPid());
+                String name = snap != null ? snap.name() : (knownName(knownLines, item.getProductPid()));
+                String image = snap != null ? snap.imageUrl() : (knownImage(knownLines, item.getProductPid()));
+                itemResponses.add(new OrderItemResponse(
+                        item.getItemId(),
+                        item.getProductPid(),
+                        name != null ? name : "Product #" + item.getProductPid(),
+                        image,
+                        item.getQuantity(),
+                        Money.amount(item.getPricePerUnit()),
+                        Money.amount(item.getTotalPrice())
+                ));
+            }
+        }
+        return new OrderResponse(
+                order.getOrderId(),
+                order.getUserUid(),
+                Money.amount(order.getTotalAmount()),
+                order.getStatus(),
+                order.getPaymentStatus(),
+                order.getPaymentMethod(),
+                order.getShippingAddress(),
+                order.getTrackingNumber(),
+                order.getCarrier(),
+                order.getCancellationReason(),
+                order.getOrderDate() != null ? order.getOrderDate() : order.getCreatedAt(),
+                order.getDeliveredAt(),
+                order.getCancelledAt(),
+                order.getCreatedAt(),
+                itemResponses
+        );
+    }
+
+    private String knownName(List<CheckoutLine> lines, Integer pid) {
+        if (lines == null) return null;
+        return lines.stream().filter(l -> l.productId().equals(pid)).map(CheckoutLine::name).findFirst().orElse(null);
+    }
+
+    private String knownImage(List<CheckoutLine> lines, Integer pid) {
+        if (lines == null) return null;
+        return lines.stream().filter(l -> l.productId().equals(pid)).map(CheckoutLine::imageUrl).findFirst().orElse(null);
+    }
+
+    private String trimTo(String value, int max) {
+        if (value == null) return null;
+        String v = value.trim();
+        if (v.isEmpty()) return null;
+        return v.length() <= max ? v : v.substring(0, max);
+    }
+}

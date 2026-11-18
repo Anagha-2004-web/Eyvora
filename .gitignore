@@ -1,0 +1,36 @@
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+!.env.local.example
+*.pem
+*.key
+
+# Java / Maven
+backend/**/target/
+backend/**/.mvn/wrapper/maven-wrapper.jar
+*.log
+
+# Node / frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/.env
+frontend/.env.local
+
+# Tools / temp
+.tools/
+*.tmp
+
+# Local database artifacts
+*.bak
+*.dump
+eyvora_backup.sql
+*.sql.gz

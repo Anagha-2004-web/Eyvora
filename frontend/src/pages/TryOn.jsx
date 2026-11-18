@@ -1,0 +1,790 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
+import api, { getErrorMessage } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { useCart } from '../context/CartContext';
+import { formatCurrency } from '../utils/format';
+
+const WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
+const MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+
+// MediaPipe FaceMesh landmarks
+const LEFT_EYE_OUTER = 33;
+const RIGHT_EYE_OUTER = 263;
+
+/**
+ * Product photos are photographed on a white background. Overlaying them directly
+ * would paint a white rectangle over the face, so we flood-fill near-white pixels
+ * connected to the image border to produce a transparent cut-out.
+ * Falls back to the original image when pixel access is blocked (e.g. CORS).
+ */
+function buildOverlaySource(image) {
+  const naturalWidth = image.naturalWidth || image.width || 1;
+  const naturalHeight = image.naturalHeight || image.height || 1;
+  const maxSide = 900;
+  const ratio = Math.min(1, maxSide / Math.max(naturalWidth, naturalHeight));
+  const width = Math.max(1, Math.round(naturalWidth * ratio));
+  const height = Math.max(1, Math.round(naturalHeight * ratio));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(image, 0, 0, width, height);
+
+  let imageData;
+  try {
+    imageData = ctx.getImageData(0, 0, width, height);
+  } catch {
+    return image;
+  }
+
+  const pixels = imageData.data;
+  const total = width * height;
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+
+  const isBackground = (index) => {
+    const offset = index * 4;
+    const alpha = pixels[offset + 3];
+    if (alpha < 24) return true;
+    const r = pixels[offset];
+    const g = pixels[offset + 1];
+    const b = pixels[offset + 2];
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    return min > 228 && max - min < 20;
+  };
+
+  const push = (index) => {
+    if (visited[index] || !isBackground(index)) return;
+    visited[index] = 1;
+    queue[tail++] = index;
+  };
+
+  for (let x = 0; x < width; x += 1) {
+    push(x);
+    push((height - 1) * width + x);
+  }
+  for (let y = 0; y < height; y += 1) {
+    push(y * width);
+    push(y * width + width - 1);
+  }
+
+  while (head < tail) {
+    const index = queue[head++];
+    const x = index % width;
+    const y = (index / width) | 0;
+    if (x > 0) push(index - 1);
+    if (x < width - 1) push(index + 1);
+    if (y > 0) push(index - width);
+    if (y < height - 1) push(index + width);
+  }
+
+  let removed = 0;
+  for (let i = 0; i < total; i += 1) {
+    if (visited[i]) {
+      pixels[i * 4 + 3] = 0;
+      removed += 1;
+    }
+  }
+  if (!removed) return image;
+
+  // Feather the cut edge slightly so it blends into skin tones.
+  for (let i = 0; i < total; i += 1) {
+    if (visited[i]) continue;
+    const x = i % width;
+    const y = (i / width) | 0;
+    const nearEdge =
+      (x > 0 && visited[i - 1]) ||
+      (x < width - 1 && visited[i + 1]) ||
+      (y > 0 && visited[i - width]) ||
+      (y < height - 1 && visited[i + width]);
+    if (nearEdge) {
+      pixels[i * 4 + 3] = Math.round(pixels[i * 4 + 3] * 0.65);
+    }
+  }
+
+  ctx.putImageData(imageData, 0, 0);
+  return canvas;
+}
+
+export default function TryOn() {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const { isAuthenticated } = useAuth();
+  const { addItem } = useCart();
+
+  const initialProductId = params.get('productId') || '';
+  const [products, setProducts] = useState([]);
+  const [selectedId, setSelectedId] = useState(initialProductId);
+  const [product, setProduct] = useState(null);
+  const [overlaySource, setOverlaySource] = useState(null);
+  const [overlayCut, setOverlayCut] = useState(false);
+  const [mode, setMode] = useState('webcam');
+  const [status, setStatus] = useState('idle');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [photoUrl, setPhotoUrl] = useState('');
+  const [scaleAdj, setScaleAdj] = useState(1);
+  const [yAdj, setYAdj] = useState(0);
+  const [opacity, setOpacity] = useState(0.95);
+  const [cartMessage, setCartMessage] = useState('');
+  const [adding, setAdding] = useState(false);
+
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const photoImgRef = useRef(null);
+  const landmarkerRef = useRef(null);
+  const modeRef = useRef('VIDEO');
+  const smoothRef = useRef(null);
+  const rafRef = useRef(null);
+  const streamRef = useRef(null);
+  const lastVideoTimeRef = useRef(-1);
+
+  // Product list for selector
+  useEffect(() => {
+    let mounted = true;
+    api
+      .get('/api/products?size=60')
+      .then(({ data }) => {
+        if (!mounted) return;
+        const list = data?.content || data || [];
+        const safe = Array.isArray(list) ? list : [];
+        setProducts(safe);
+        if (!initialProductId && safe.length) {
+          const withImage = safe.find((p) => p.imageUrl) || safe[0];
+          setSelectedId(String(withImage.pid));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Full product detail (needed for try-on spec and gallery)
+  useEffect(() => {
+    if (!selectedId) {
+      setProduct(null);
+      return undefined;
+    }
+    let cancelled = false;
+    api
+      .get(`/api/products/${selectedId}`)
+      .then(({ data }) => {
+        if (!cancelled) setProduct(data);
+      })
+      .catch(() => {
+        if (!cancelled) setProduct(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId]);
+
+  // Build transparent overlay from the chosen product image / custom overlay
+  useEffect(() => {
+    const url = product?.spec?.tryOnOverlayUrl || product?.gallery?.[0] || product?.imageUrl;
+    if (!url) {
+      setOverlaySource(null);
+      setOverlayCut(false);
+      return undefined;
+    }
+    let cancelled = false;
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => {
+      if (cancelled) return;
+      const source = buildOverlaySource(image);
+      setOverlaySource(source);
+      setOverlayCut(source !== image);
+    };
+    image.onerror = () => {
+      if (cancelled) return;
+      setOverlaySource(null);
+      setOverlayCut(false);
+    };
+    image.src = url;
+    return () => {
+      cancelled = true;
+    };
+  }, [product]);
+
+  // Initialize the face landmarker once
+  useEffect(() => {
+    let cancelled = false;
+    async function createLandmarker(delegate) {
+      const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+      return FaceLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: MODEL_URL, delegate },
+        runningMode: 'VIDEO',
+        numFaces: 1,
+        outputFaceBlendshapes: false,
+        outputFacialTransformationMatrixes: false,
+      });
+    }
+
+    async function init() {
+      if (landmarkerRef.current) return;
+      setStatus('loading-model');
+      setMessage('Loading the face tracking model…');
+      try {
+        let landmarker;
+        try {
+          landmarker = await createLandmarker('GPU');
+        } catch {
+          landmarker = await createLandmarker('CPU');
+        }
+        if (cancelled) {
+          landmarker.close();
+          return;
+        }
+        landmarkerRef.current = landmarker;
+        modeRef.current = 'VIDEO';
+        setStatus('ready');
+        setMessage('Model ready. Start the camera or upload a front-facing photo.');
+      } catch {
+        if (!cancelled) {
+          setStatus('error');
+          setError('Could not load the face tracking model. Check your internet connection and try again.');
+        }
+      }
+    }
+    init();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const stopWebcam = () => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) videoRef.current.srcObject = null;
+  };
+
+  useEffect(
+    () => () => {
+      stopWebcam();
+      if (landmarkerRef.current) {
+        try {
+          landmarkerRef.current.close();
+        } catch {
+          /* noop */
+        }
+        landmarkerRef.current = null;
+      }
+      if (photoUrl) URL.revokeObjectURL(photoUrl);
+    },
+    [] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const ensureLandmarkerMode = (nextMode) => {
+    const landmarker = landmarkerRef.current;
+    if (!landmarker || modeRef.current === nextMode) return;
+    try {
+      landmarker.setOptions({ runningMode: nextMode });
+      modeRef.current = nextMode;
+    } catch {
+      /* keep previous mode */
+    }
+  };
+
+  const drawOverlay = (ctx, landmarks, width, height, { mirror = false, smooth = false } = {}) => {
+    if (!landmarks || landmarks.length === 0) return false;
+    const left = landmarks[LEFT_EYE_OUTER];
+    const right = landmarks[RIGHT_EYE_OUTER];
+    if (!left || !right) return false;
+
+    const toX = (point) => (mirror ? 1 - point.x : point.x) * width;
+    const leftX = toX(left);
+    const rightX = toX(right);
+    const leftY = left.y * height;
+    const rightY = right.y * height;
+
+    let centerX = (leftX + rightX) / 2;
+    let centerY = (leftY + rightY) / 2;
+    let eyeDistance = Math.hypot(rightX - leftX, rightY - leftY);
+    let angle = Math.atan2(rightY - leftY, rightX - leftX);
+
+    if (smooth && smoothRef.current && smoothRef.current.width === width) {
+      const previous = smoothRef.current;
+      const k = 0.45;
+      centerX = previous.centerX + (centerX - previous.centerX) * k;
+      centerY = previous.centerY + (centerY - previous.centerY) * k;
+      eyeDistance = previous.eyeDistance + (eyeDistance - previous.eyeDistance) * k;
+      angle = previous.angle + (angle - previous.angle) * k;
+    }
+    smoothRef.current = { width, centerX, centerY, eyeDistance, angle };
+
+    const specScale = Number(product?.spec?.tryOnScale || 1);
+    const specOffsetY = Number(product?.spec?.tryOnOffsetY || 0);
+    const drawWidth = eyeDistance * 2.4 * specScale * scaleAdj;
+    const source = overlaySource;
+    const aspect =
+      source == null
+        ? 0.38
+        : (source.height && source.width ? source.height / source.width : 0.38);
+    const drawHeight = drawWidth * aspect;
+    const drawY = centerY + eyeDistance * (0.06 + specOffsetY * 0.2 + yAdj * 0.4);
+
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.translate(centerX, drawY);
+    ctx.rotate(angle);
+    if (source) {
+      ctx.drawImage(source, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+    } else {
+      // Fallback guide so users still get positional feedback while an image loads.
+      const lensRadius = eyeDistance * 0.34;
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = Math.max(2, eyeDistance * 0.055);
+      ctx.beginPath();
+      ctx.arc(-eyeDistance * 0.3, 0, lensRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(eyeDistance * 0.3, 0, lensRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-eyeDistance * 0.3 + lensRadius, 0);
+      ctx.lineTo(eyeDistance * 0.3 - lensRadius, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return true;
+  };
+
+  const renderVideoFrame = () => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    const landmarker = landmarkerRef.current;
+    if (!video || !canvas || !landmarker || !streamRef.current) return;
+
+    if (video.readyState >= 2 && video.currentTime !== lastVideoTimeRef.current) {
+      lastVideoTimeRef.current = video.currentTime;
+      const width = video.videoWidth;
+      const height = video.videoHeight;
+      if (width && height) {
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
+          smoothRef.current = null;
+        }
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, width, height);
+        // Mirrored selfie preview
+        ctx.save();
+        ctx.translate(width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, 0, 0, width, height);
+        ctx.restore();
+
+        try {
+          ensureLandmarkerMode('VIDEO');
+          const result = landmarker.detectForVideo(video, performance.now());
+          const faces = result?.faceLandmarks || [];
+          if (faces.length > 0) {
+            const drawn = drawOverlay(ctx, faces[0], width, height, { mirror: true, smooth: true });
+            setMessage(
+              drawn
+                ? 'Face detected — tracking in real time.'
+                : 'Face detected. Move slightly closer to measure your eyes.'
+            );
+          } else {
+            smoothRef.current = null;
+            setMessage('No face detected. Center your face and ensure good lighting.');
+          }
+        } catch {
+          /* keep the video preview running even if a frame fails */
+        }
+      }
+    }
+    rafRef.current = requestAnimationFrame(renderVideoFrame);
+  };
+
+  const startWebcam = async () => {
+    setError('');
+    setMode('webcam');
+    if (!landmarkerRef.current) {
+      setError('The face tracking model is still loading. Please wait a moment.');
+      return;
+    }
+    stopWebcam();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+      smoothRef.current = null;
+      lastVideoTimeRef.current = -1;
+      setStatus('running');
+      setMessage('Camera active. Looking for your face…');
+      rafRef.current = requestAnimationFrame(renderVideoFrame);
+    } catch {
+      setError('Could not access the camera. Allow camera permission or switch to photo upload.');
+      setStatus('ready');
+    }
+  };
+
+  const handlePhotoUpload = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setCartMessage('');
+    stopWebcam();
+    smoothRef.current = null;
+    setStatus('ready');
+    if (photoUrl) URL.revokeObjectURL(photoUrl);
+    setPhotoUrl(URL.createObjectURL(file));
+    setMode('photo');
+    setMessage('Photo loaded. Detecting face…');
+    event.target.value = '';
+  };
+
+  const detectOnPhoto = () => {
+    const image = photoImgRef.current;
+    const canvas = canvasRef.current;
+    const landmarker = landmarkerRef.current;
+    if (!image || !canvas || !landmarker || !image.complete) return;
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    if (!width || !height) return;
+
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(image, 0, 0, width, height);
+
+    try {
+      ensureLandmarkerMode('IMAGE');
+      const result = landmarker.detect(image);
+      const faces = result?.faceLandmarks || [];
+      if (faces.length > 0) {
+        drawOverlay(ctx, faces[0], width, height, { mirror: false, smooth: false });
+        setMessage('Face detected on your photo.');
+      } else {
+        setMessage('No face detected in this photo. Try a front-facing photo with even lighting.');
+      }
+    } catch {
+      setError('Face detection failed for this image. Please try another photo.');
+    }
+  };
+
+  // Re-render photo when fit controls or overlay change
+  useEffect(() => {
+    if (mode !== 'photo' || !photoUrl) return undefined;
+    const timer = setTimeout(detectOnPhoto, 40);
+    return () => clearTimeout(timer);
+  }, [mode, photoUrl, overlaySource, scaleAdj, yAdj, opacity, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const takeSnapshot = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const link = document.createElement('a');
+    link.download = `eyvora-tryon-${Date.now()}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  };
+
+  const addToCart = async () => {
+    if (!product) return;
+    if (!isAuthenticated) {
+      navigate('/login', { state: { from: { pathname: '/try-on' } } });
+      return;
+    }
+    setAdding(true);
+    setCartMessage('');
+    try {
+      await addItem(product.pid, 1);
+      setCartMessage('Added to cart.');
+    } catch (err) {
+      setCartMessage(getErrorMessage(err, 'Could not add to cart.'));
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const gallery = product?.gallery?.length ? product.gallery : product?.imageUrl ? [product.imageUrl] : [];
+  const priceAvailable = product ? (product.priceAvailable || Number(product.price) > 0) : false;
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1>Virtual Try-On</h1>
+          <p className="muted" style={{ margin: 0 }}>
+            Real-time face tracking with your camera, or upload a front-facing photo.
+          </p>
+        </div>
+        <div className="pill">{overlayCut ? 'Background auto-removed' : 'Overlay ready'}</div>
+      </div>
+
+      {error && (
+        <div className="alert error" style={{ marginBottom: '1rem' }}>
+          {error}
+        </div>
+      )}
+
+      <div className="split" style={{ gridTemplateColumns: 'minmax(0, 1.35fr) 330px' }}>
+        <div className="card">
+          <div className="card-body">
+            <div
+              style={{
+                position: 'relative',
+                width: '100%',
+                aspectRatio: '4 / 3',
+                background: '#0b1220',
+                borderRadius: 12,
+                overflow: 'hidden',
+              }}
+            >
+              <video ref={videoRef} playsInline muted style={{ display: 'none' }} />
+              <canvas ref={canvasRef} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+              {mode === 'photo' && photoUrl && (
+                <img
+                  ref={photoImgRef}
+                  src={photoUrl}
+                  alt="Uploaded portrait"
+                  onLoad={detectOnPhoto}
+                  style={{ display: 'none' }}
+                />
+              )}
+              {status === 'loading-model' && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'grid',
+                    placeItems: 'center',
+                    color: '#fff',
+                    background: 'rgba(0,0,0,.45)',
+                    textAlign: 'center',
+                    padding: '1rem',
+                  }}
+                >
+                  <div>
+                    <div
+                      className="spinner"
+                      style={{ borderColor: 'rgba(255,255,255,.2)', borderTopColor: '#fff' }}
+                    />
+                    <div>Loading face tracking model…</div>
+                  </div>
+                </div>
+              )}
+              {mode === 'webcam' && !streamRef.current && status !== 'loading-model' && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'grid',
+                    placeItems: 'center',
+                    color: '#d1d5db',
+                    textAlign: 'center',
+                    padding: '1rem',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '2.5rem' }}>📷</div>
+                    <div>Start your camera to try frames on live.</div>
+                  </div>
+                </div>
+              )}
+              {mode === 'photo' && !photoUrl && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'grid',
+                    placeItems: 'center',
+                    color: '#d1d5db',
+                    textAlign: 'center',
+                    padding: '1rem',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '2.5rem' }}>🖼️</div>
+                    <div>Upload a front-facing photo to try frames on.</div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div
+              className={`alert ${message.includes('detected') ? 'success' : 'info'}`}
+              style={{ marginTop: '.75rem' }}
+            >
+              {message || 'Select a frame, then start the camera or upload a photo.'}
+            </div>
+
+            <div style={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap', marginTop: '.75rem' }}>
+              <button
+                className="btn btn-primary"
+                onClick={startWebcam}
+                disabled={status === 'loading-model' || status === 'error'}
+              >
+                Start camera
+              </button>
+              <button className="btn btn-secondary" onClick={stopWebcam} disabled={!streamRef.current}>
+                Stop camera
+              </button>
+              <label className="btn btn-outline" style={{ cursor: 'pointer' }}>
+                Upload photo
+                <input type="file" accept="image/*" onChange={handlePhotoUpload} style={{ display: 'none' }} />
+              </label>
+              <button className="btn btn-outline" onClick={takeSnapshot} disabled={!streamRef.current && mode !== 'photo'}>
+                Save snapshot
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gap: '1rem', alignContent: 'start' }}>
+          <div className="card">
+            <div className="card-body">
+              <h3 style={{ marginTop: 0 }}>Choose a frame</h3>
+              <select className="input" value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+                <option value="">— Select a product —</option>
+                {products.map((item) => (
+                  <option key={item.pid} value={item.pid}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+
+              {product && (
+                <div style={{ marginTop: '.75rem', display: 'grid', gap: '.5rem' }}>
+                  <div
+                    style={{
+                      background: '#fff',
+                      border: '1px solid var(--border)',
+                      borderRadius: 10,
+                      padding: '.35rem',
+                      display: 'grid',
+                      placeItems: 'center',
+                      minHeight: 120,
+                    }}
+                  >
+                    {gallery[0] ? (
+                      <img src={gallery[0]} alt={product.name} style={{ maxHeight: 150, objectFit: 'contain' }} />
+                    ) : (
+                      <span className="muted">No image</span>
+                    )}
+                  </div>
+                  <div style={{ fontWeight: 650 }}>{product.name}</div>
+                  <div className="muted" style={{ fontSize: '.9rem' }}>
+                    {product.categoryName || 'Eyewear'}
+                    {product.spec?.frameShape ? ` · ${product.spec.frameShape}` : ''}
+                    {product.spec?.frameColor ? ` · ${product.spec.frameColor}` : ''}
+                  </div>
+                  <div className="price-row">
+                    {priceAvailable ? (
+                      <span className="price">{formatCurrency(product.price)}</span>
+                    ) : (
+                      <span className="pill warn">Price not set</span>
+                    )}
+                  </div>
+                  {cartMessage && (
+                    <div className={`alert ${cartMessage.includes('Added') ? 'success' : 'error'}`}>{cartMessage}</div>
+                  )}
+                  <div style={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap' }}>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={addToCart}
+                      disabled={adding || !(product.active ?? true)}
+                    >
+                      {adding ? 'Adding…' : 'Add to cart'}
+                    </button>
+                    <Link className="btn btn-secondary btn-sm" to={`/products/${product.pid}`}>
+                      View details
+                    </Link>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-body form-grid">
+              <h3 style={{ margin: 0 }}>Fit adjustments</h3>
+              <div className="field">
+                <label htmlFor="scale">Size: {scaleAdj.toFixed(2)}×</label>
+                <input
+                  id="scale"
+                  type="range"
+                  min="0.6"
+                  max="1.6"
+                  step="0.01"
+                  value={scaleAdj}
+                  onChange={(event) => setScaleAdj(Number(event.target.value))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="offset">Vertical offset: {yAdj.toFixed(2)}</label>
+                <input
+                  id="offset"
+                  type="range"
+                  min="-0.5"
+                  max="0.5"
+                  step="0.01"
+                  value={yAdj}
+                  onChange={(event) => setYAdj(Number(event.target.value))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="opacity">Opacity: {Math.round(opacity * 100)}%</label>
+                <input
+                  id="opacity"
+                  type="range"
+                  min="0.3"
+                  max="1"
+                  step="0.01"
+                  value={opacity}
+                  onChange={(event) => setOpacity(Number(event.target.value))}
+                />
+              </div>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setScaleAdj(1);
+                  setYAdj(0);
+                  setOpacity(0.95);
+                }}
+              >
+                Reset fit
+              </button>
+              <div className="form-hint">
+                Overlay position is driven by eye landmarks and smoothed across frames to reduce jitter.
+              </div>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-body">
+              <h3 style={{ marginTop: 0 }}>Tips for a good fit</h3>
+              <ul style={{ margin: 0, paddingLeft: '1.1rem', color: 'var(--muted)', display: 'grid', gap: '.3rem' }}>
+                <li>Face the camera directly with even lighting.</li>
+                <li>Keep your whole face inside the frame.</li>
+                <li>Remove caps or hair covering your eyes.</li>
+                <li>Uploaded photos must be front-facing, not tilted.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
