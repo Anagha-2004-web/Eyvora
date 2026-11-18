@@ -33,9 +33,9 @@ No table is recreated. The original `eyvora db.sql` is a **full dump with `DROP 
 | 5 | `V5__addresses.sql` | Optional |
 | 6 | `V6__categories.sql` | Recommended |
 | 7 | `V7__hardening.sql` | Optional |
-| 8 | `V8__product_images.sql` | Optional — only for multi-image galleries |
+| 8 | `V8__product_images.sql` | Yes — required by the gallery/admin editor |
 
-`V5` and `V8` may be run before or after the others; `V6` and `V7` are independent. Run V1–V4 in order. `V8` never changes the primary `products.image_url`.
+`V5` and `V8` may be run before or after the others; `V6` and `V7` are independent. Run V1–V4 in order. `V8` never changes the primary `products.image_url`; it is required by the current backend's admin gallery and schema guard.
 
 ---
 
