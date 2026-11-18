@@ -33,4 +33,5 @@ frontend/.env.local
 *.bak
 *.dump
 eyvora_backup.sql
+eyvora_pre_migration_*.sql
 *.sql.gz
