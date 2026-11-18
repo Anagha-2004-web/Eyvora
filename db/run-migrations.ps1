@@ -48,7 +48,10 @@ try {
 } finally {
     [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
 }
-if ([string]::IsNullOrWhiteSpace($password)) { throw 'No password entered.' }
+if ([string]::IsNullOrWhiteSpace($password)) {
+    $answer = Read-Host 'No password entered. Is the MySQL root password actually empty? (y/N)'
+    if ($answer -notmatch '^[Yy]') { throw 'Aborted. Run the script again and enter the root password.' }
+}
 
 # --- 1. Backup (result-file avoids PowerShell UTF-16 redirection) ---------
 Write-Host "Taking backup -> $backup"
