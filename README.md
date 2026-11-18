@@ -8,8 +8,10 @@ Full-stack eyewear e-commerce application inspired by Lenskart, built on the **e
   - modules: `eyvora-common`, `user-service`, `auth-service`, `product-service`, `cart-service`, `payment-service`, `order-service`, `eyvora-app`
 - `frontend/` — React + Vite SPA
 - `db/migrations/draft/` — **additive** SQL migrations (no destructive changes)
-- `docs/` — Phase 1 database analysis and mapping
+- `docs/` — Phase 1 database analysis, mapping, deployment, local setup, Razorpay test setup
 - `eyvora db.sql` — original dump (reference only; **do not execute on the live DB**)
+
+**New here? Start with [`docs/LOCAL-SETUP.md`](docs/LOCAL-SETUP.md)** — database → backend → frontend → admin → payments → Try-On → deployment, with commands.
 
 ## Database (important)
 

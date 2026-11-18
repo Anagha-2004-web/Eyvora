@@ -20,7 +20,7 @@ public class CategoryController {
 
     @GetMapping
     public List<CategoryResponse> list() {
-        return categories.list();
+        return categories.listPublic();
     }
 
     @GetMapping("/{id}")

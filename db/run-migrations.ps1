@@ -15,6 +15,7 @@
 # =====================================================================
 
 $ErrorActionPreference = 'Stop'
+$OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $migrations = Join-Path $repoRoot 'db\migrations\draft'
 
@@ -39,52 +40,93 @@ Write-Host "Database:     $db"
 Write-Host "Migrations:   $migrations"
 Write-Host ''
 
-$password = Read-Host -MaskInput 'MySQL root password'
+$securePassword = Read-Host 'MySQL root password' -AsSecureString
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
+try {
+    $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+} finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+}
 if ([string]::IsNullOrWhiteSpace($password)) { throw 'No password entered.' }
 
 # --- 1. Backup (result-file avoids PowerShell UTF-16 redirection) ---------
 Write-Host "Taking backup -> $backup"
 $env:MYSQL_PWD = $password
-& $mysqldump -u root --protocol=TCP -h 127.0.0.1 -P 3306 `
-    --single-transaction --routines --triggers --events `
-    --default-character-set=utf8mb4 --result-file="$backup" $db
-$backupExit = $LASTEXITCODE
-Remove-Item Env:MYSQL_PWD
+try {
+    & $mysqldump -u root --protocol=TCP -h 127.0.0.1 -P 3306 `
+        --single-transaction --routines --triggers --events `
+        --default-character-set=utf8mb4 --result-file="$backup" $db
+    $backupExit = $LASTEXITCODE
+} finally {
+    Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue
+}
 if ($backupExit -ne 0) {
     throw "Backup failed (exit $backupExit). Fix MySQL access before applying migrations."
 }
 Write-Host 'Backup complete.'
 Write-Host ''
 
-function Invoke-Migration([string]$file) {
+function Invoke-MysqlFile([string]$file) {
     Write-Host "Applying $(Split-Path $file -Leaf) ..."
     $env:MYSQL_PWD = $password
-    Get-Content -Raw $file |
-        & $mysql -u root --protocol=TCP -h 127.0.0.1 -P 3306 `
-            --default-character-set=utf8mb4 $db
-    $exit = $LASTEXITCODE
-    Remove-Item Env:MYSQL_PWD
+    try {
+        Get-Content -Raw -Encoding UTF8 $file |
+            & $mysql -u root --protocol=TCP -h 127.0.0.1 -P 3306 `
+                --default-character-set=utf8mb4 $db
+        $exit = $LASTEXITCODE
+    } finally {
+        Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue
+    }
     if ($exit -ne 0) { throw "Migration failed: $file (exit $exit)" }
     Write-Host ''
 }
 
-# --- 2. Preflight (read-only) -------------------------------------------
-Invoke-Migration (Join-Path $migrations '00_preflight_checks.sql')
-
-# --- 3. Additive migrations in order ------------------------------------
-$ordered = @(
-    'V1__product_specs.sql',
-    'V2__product_merchandising.sql',
-    'V3__payment_transactions.sql',
-    'V4__orders_extensions.sql',
-    'V6__categories.sql',
-    'V8__product_images.sql'
-)
-foreach ($name in $ordered) {
-    Invoke-Migration (Join-Path $migrations $name)
+function Invoke-MysqlScalar([string]$query) {
+    $env:MYSQL_PWD = $password
+    try {
+        $output = & $mysql -u root --protocol=TCP -h 127.0.0.1 -P 3306 `
+            --default-character-set=utf8mb4 --batch --skip-column-names `
+            -e $query $db
+        $exit = $LASTEXITCODE
+    } finally {
+        Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue
+    }
+    if ($exit -ne 0) { throw "Query failed (exit $exit): $query" }
+    return ($output | Out-String).Trim()
 }
 
-Write-Host 'All migrations applied successfully.'
+# --- 2. Preflight (read-only) -------------------------------------------
+Invoke-MysqlFile (Join-Path $migrations '00_preflight_checks.sql')
+
+# --- 3. Additive migrations in order, skipping already-applied ones -----
+$steps = @(
+    @{ File = 'V1__product_specs.sql'; Expected = '1'
+       Check = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'product_specs';" },
+    @{ File = 'V2__product_merchandising.sql'; Expected = '2'
+       Check = "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'products' AND column_name IN ('compare_at_price','is_featured');" },
+    @{ File = 'V3__payment_transactions.sql'; Expected = '1'
+       Check = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'payment_transactions';" },
+    @{ File = 'V4__orders_extensions.sql'; Expected = '5'
+       Check = "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'orders' AND column_name IN ('payment_status','tracking_number','carrier','cancelled_at','cancellation_reason');" },
+    @{ File = 'V6__categories.sql'; Expected = '3'
+       Check = "SELECT COUNT(*) FROM categories WHERE name IN ('Contact Lenses','Computer Glasses','Other Eyewear');" },
+    @{ File = 'V8__product_images.sql'; Expected = '1'
+       Check = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'product_images';" }
+)
+
+foreach ($step in $steps) {
+    $applied = Invoke-MysqlScalar $step.Check
+    if ($applied -eq $step.Expected) {
+        Write-Host "Skipping $($step.File) (already applied)."
+        continue
+    }
+    if ($applied -ne '0') {
+        throw "$($step.File) looks partially applied ($applied of $($step.Expected) objects present). Inspect the schema before re-running; no changes were made by this step."
+    }
+    Invoke-MysqlFile (Join-Path $migrations $step.File)
+}
+
+Write-Host 'All required migrations are applied.'
 Write-Host 'Optional migrations not applied: V5__addresses.sql, V7__hardening.sql'
 Write-Host ''
 Write-Host 'Verify counts (products must stay 100, users 0 until registration):'

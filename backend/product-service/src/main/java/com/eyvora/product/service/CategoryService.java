@@ -26,6 +26,15 @@ public class CategoryService {
         return categories.findAllByOrderByNameAsc().stream().map(this::toResponse).toList();
     }
 
+    /**
+     * Storefront categories: only categories that currently contain at least one
+     * active product, so empty legacy categories are not shown in navigation.
+     */
+    @Transactional(readOnly = true)
+    public List<CategoryResponse> listPublic() {
+        return categories.findWithActiveProducts().stream().map(this::toResponse).toList();
+    }
+
     @Transactional(readOnly = true)
     public CategoryResponse get(Integer id) {
         return toResponse(require(id));
