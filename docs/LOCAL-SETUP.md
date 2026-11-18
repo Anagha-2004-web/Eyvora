@@ -22,6 +22,8 @@ Open **Windows PowerShell** and go to the project:
 cd C:\Users\HP\Desktop\project
 ```
 
+> Using **cmd.exe**? The `.cmd` wrappers work there too (`db\run-migrations.cmd`, `backend\run-local.cmd`). PowerShell-only commands like `Copy-Item`, `Invoke-RestMethod`, and `Get-ChildItem` won't work in cmd — type `powershell` first for those.
+
 ---
 
 ## 1. Database: backup + migrations
@@ -29,8 +31,10 @@ cd C:\Users\HP\Desktop\project
 ### 1.1 Run the migration script
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File db\run-migrations.ps1
+db\run-migrations.cmd
 ```
+
+(Equivalent from PowerShell: `powershell -ExecutionPolicy Bypass -File db\run-migrations.ps1`.)
 
 It will:
 
@@ -118,7 +122,7 @@ Paste the output as `JWT_SECRET`.
 ### 2.3 Check the resolved config
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File backend\run-local.ps1 -Check
+backend\run-local.cmd -Check
 ```
 
 You should see your DB URL, username, `DB_PASSWORD = ***`, `JWT_SECRET = *** set ***`, admin email, and `JAR ... exists: True`.
@@ -130,7 +134,7 @@ You should see your DB URL, username, `DB_PASSWORD = ***`, `JWT_SECRET = *** set
 In **PowerShell window 1**:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File backend\run-local.ps1
+backend\run-local.cmd
 ```
 
 Wait for:
@@ -139,7 +143,7 @@ Wait for:
 Started EyvoraApplication in ... seconds
 ```
 
-> After changing backend code, rebuild first: `powershell -ExecutionPolicy Bypass -File backend\run-local.ps1 -Build`.
+> After changing backend code, rebuild first: `backend\run-local.cmd -Build`.
 
 Keep this window open. Verify in **PowerShell window 2**:
 
@@ -234,7 +238,7 @@ Full details: `docs/RAZORPAY-TEST-SETUP.md`.
    ```
 5. Stop the backend (`Ctrl+C`) and restart:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File backend\run-local.ps1
+   backend\run-local.cmd
    ```
 6. Verify:
    ```powershell

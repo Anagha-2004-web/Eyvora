@@ -16,7 +16,8 @@
 
 $ErrorActionPreference = 'Stop'
 $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+# The script lives in <repo>\db, so the repo root is one level up.
+$repoRoot = Split-Path -Parent $PSScriptRoot
 $migrations = Join-Path $repoRoot 'db\migrations\draft'
 
 $mysqlDefault = 'C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe'
