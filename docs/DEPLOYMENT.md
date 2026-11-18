@@ -74,6 +74,8 @@ The repository includes `render.yaml` and `backend/Dockerfile`.
 
 ## 4. Razorpay (test mode)
 
+Full step-by-step guide: **`docs/RAZORPAY-TEST-SETUP.md`** (free test account, test keys, test cards/UPI, smoke tests).
+
 1. In the Razorpay dashboard, create **test** API keys.
 2. Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` on the backend.
 3. The frontend obtains the key id from `POST /api/payments/razorpay/prepare` (no need to hardcode it).
