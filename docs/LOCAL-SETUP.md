@@ -253,11 +253,13 @@ Full details: `docs/RAZORPAY-TEST-SETUP.md`.
    ```powershell
    backend\run-local.cmd
    ```
-6. Verify:
+6. Verify (the endpoint requires a logged-in user, so pass a token):
    ```powershell
-   Invoke-RestMethod http://localhost:8080/api/payments/config
+   $body = '{"identifier":"admin@eyvora.local","password":"Admin12345"}'
+   $t = (Invoke-RestMethod 'http://localhost:8080/api/auth/login' -Method Post -ContentType 'application/json' -Body $body).token
+   Invoke-RestMethod 'http://localhost:8080/api/payments/config' -Headers @{ Authorization = "Bearer $t" }
    ```
-   `razorpayEnabled` must be `true`.
+   `razorpayEnabled` must be `true` (`codEnabled` stays `true`).
 7. User checkout → choose **Online payment** → pay with:
    - Card `4100 2800 0000 1007`, any future expiry, any CVV, OTP 4–10 digits.
    - UPI `success@razorpay`.

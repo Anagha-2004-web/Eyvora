@@ -44,11 +44,13 @@ RAZORPAY_CURRENCY=INR
 
 Render: add the same three variables in the service env vars (see `render.yaml`) and redeploy/restart.
 
-Verify without placing an order:
+Verify without placing an order (the endpoint requires a logged-in user):
 
 ```powershell
-curl http://localhost:8080/api/payments/config
-# -> { "razorpayEnabled": true, "keyId": "rzp_test_...", "currency": "INR" }
+$body = '{"identifier":"admin@eyvora.local","password":"Admin12345"}'
+$t = (Invoke-RestMethod 'http://localhost:8080/api/auth/login' -Method Post -ContentType 'application/json' -Body $body).token
+Invoke-RestMethod 'http://localhost:8080/api/payments/config' -Headers @{ Authorization = "Bearer $t" }
+# -> { "razorpayEnabled": true, "codEnabled": true }
 ```
 
 If keys are blank, `razorpayEnabled` is `false` and the checkout disables online payment (COD remains available).
