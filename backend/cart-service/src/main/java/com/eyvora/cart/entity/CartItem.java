@@ -15,8 +15,10 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 @Entity
-@Table(name = "cart_items", uniqueConstraints = {
-        @UniqueConstraint(name = "uid", columnNames = {"uid", "product_pid"})
+// Existing schema: the legacy `cart` table is already a cart-items table
+// (cart_id, user_uid, product_pid, quantity, added_at, updated_at).
+@Table(name = "cart", uniqueConstraints = {
+        @UniqueConstraint(name = "user_uid", columnNames = {"user_uid", "product_pid"})
 })
 @Getter
 @Setter
@@ -28,7 +30,7 @@ public class CartItem {
     @Column(name = "cart_id")
     private Integer cartId;
 
-    @Column(name = "uid", nullable = false)
+    @Column(name = "user_uid", nullable = false)
     private Integer uid;
 
     @Column(name = "product_pid", nullable = false)

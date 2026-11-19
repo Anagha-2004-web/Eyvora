@@ -43,7 +43,7 @@ public class SchemaGuard implements ApplicationRunner {
             requireTable(meta, catalog, "users", missing);
             requireTable(meta, catalog, "categories", missing);
             requireTable(meta, catalog, "products", missing);
-            requireTable(meta, catalog, "cart_items", missing);
+            requireTable(meta, catalog, "cart", missing);
             requireTable(meta, catalog, "orders", missing);
             requireTable(meta, catalog, "order_items", missing);
 
