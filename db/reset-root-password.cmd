@@ -16,6 +16,8 @@ set "SVC=MySQL84"
 set "NEWPASS=EyvoraRoot2026#Str0ng"
 set "INITSQL=%TEMP%\eyvora_root_reset.sql"
 set "ERRLOG=%TEMP%\eyvora_root_reset.log"
+set "NOPAUSE="
+if /i "%~1"=="--no-pause" set "NOPAUSE=1"
 
 echo ============================================================
 echo  EYVORA - reset MySQL root password
@@ -28,19 +30,19 @@ if errorlevel 1 (
     echo ERROR: This script must run as Administrator.
     echo Right-click the file and choose "Run as administrator".
     echo.
-    pause
+    call :pause_if_needed
     exit /b 1
 )
 
 if not exist "%MYSQLBIN%\mysqld.exe" (
     echo ERROR: mysqld.exe not found in "%MYSQLBIN%".
     echo Tell the assistant the correct MySQL bin folder.
-    pause
+    call :pause_if_needed
     exit /b 1
 )
 if not exist "%MYINI%" (
     echo ERROR: my.ini not found at "%MYINI%".
-    pause
+    call :pause_if_needed
     exit /b 1
 )
 
@@ -58,9 +60,9 @@ if errorlevel 1 (
     echo.
     echo WARNING: "net stop" reported a problem. If the service is already
     echo stopped this is harmless. Continuing in 5 seconds...
-    timeout /t 5 /nobreak >nul
+    ping -n 6 127.0.0.1 >nul
 )
-timeout /t 2 /nobreak >nul
+ping -n 3 127.0.0.1 >nul
 
 rem --- 2. start mysqld once with --init-file ---------------------------
 echo [2/6] Starting MySQL briefly with the reset script...
@@ -77,7 +79,7 @@ set "authok=%errorlevel%"
 set "MYSQL_PWD="
 if "%authok%"=="0" goto ready
 if %tries% GEQ 30 goto failed
-timeout /t 2 /nobreak >nul
+ping -n 3 127.0.0.1 >nul
 goto waitloop
 
 :ready
@@ -88,9 +90,9 @@ echo [4/6] Shutting down the temporary instance...
 set "MYSQL_PWD=%NEWPASS%"
 "%MYSQLBIN%\mysqladmin.exe" -u root --protocol=TCP -h 127.0.0.1 -P 3306 --get-server-public-key shutdown >nul 2>&1
 set "MYSQL_PWD="
-timeout /t 3 /nobreak >nul
+ping -n 4 127.0.0.1 >nul
 taskkill /F /IM mysqld.exe >nul 2>&1
-timeout /t 2 /nobreak >nul
+ping -n 3 127.0.0.1 >nul
 
 rem --- 5. start the service again --------------------------------------
 echo [5/6] Starting the MySQL service...
@@ -98,10 +100,10 @@ net start %SVC%
 if errorlevel 1 (
     echo ERROR: Could not start the %SVC% service.
     echo Open "services.msc" and start MySQL84 manually.
-    pause
+    call :pause_if_needed
     exit /b 1
 )
-timeout /t 3 /nobreak >nul
+ping -n 4 127.0.0.1 >nul
 
 rem --- 6. verify -------------------------------------------------------
 echo [6/6] Verifying...
@@ -117,7 +119,7 @@ if not "%verifyexit%"=="0" (
     echo.
     echo ERROR: login with the new password still failed.
     echo See the MySQL error log: %ERRLOG%
-    pause
+    call :pause_if_needed
     exit /b 1
 )
 
@@ -131,7 +133,7 @@ echo         DB_PASSWORD=%NEWPASS%
 echo    2. Run: db\run-migrations.cmd
 echo ============================================================
 echo.
-pause
+call :pause_if_needed
 exit /b 0
 
 :failed
@@ -143,10 +145,15 @@ if exist "%ERRLOG%" powershell -NoProfile -Command "Get-Content -Tail 25 '%ERRLO
 echo ------------------------------------------------------------
 echo Restoring the service...
 taskkill /F /IM mysqld.exe >nul 2>&1
-timeout /t 2 /nobreak >nul
+ping -n 3 127.0.0.1 >nul
 net start %SVC%
 del "%INITSQL%" >nul 2>&1
 echo.
 echo Service restart attempted. Send the log above to the assistant.
-pause
+call :pause_if_needed
 exit /b 1
+
+:pause_if_needed
+if defined NOPAUSE exit /b 0
+pause
+exit /b 0

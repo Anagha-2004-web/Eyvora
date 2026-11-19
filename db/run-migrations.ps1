@@ -14,6 +14,11 @@
 # V5/V7 are optional and intentionally not applied here.
 # =====================================================================
 
+param(
+    # Optional: pass the password to run non-interactively (local automation).
+    [string]$Password
+)
+
 $ErrorActionPreference = 'Stop'
 $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 # The script lives in <repo>\db, so the repo root is one level up.
@@ -41,16 +46,21 @@ Write-Host "Database:     $db"
 Write-Host "Migrations:   $migrations"
 Write-Host ''
 
-$securePassword = Read-Host 'MySQL root password' -AsSecureString
-$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
-try {
-    $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-} finally {
-    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-}
-if ([string]::IsNullOrWhiteSpace($password)) {
-    $answer = Read-Host 'No password entered. Is the MySQL root password actually empty? (y/N)'
-    if ($answer -notmatch '^[Yy]') { throw 'Aborted. Run the script again and enter the root password.' }
+if ([string]::IsNullOrWhiteSpace($Password)) {
+    $securePassword = Read-Host 'MySQL root password' -AsSecureString
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
+    try {
+        $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+    } finally {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    }
+    if ([string]::IsNullOrWhiteSpace($password)) {
+        $answer = Read-Host 'No password entered. Is the MySQL root password actually empty? (y/N)'
+        if ($answer -notmatch '^[Yy]') { throw 'Aborted. Run the script again and enter the root password.' }
+    }
+} else {
+    $password = $Password
+    Write-Host 'Using the password supplied on the command line.'
 }
 
 # --- 1. Backup (result-file avoids PowerShell UTF-16 redirection) ---------
