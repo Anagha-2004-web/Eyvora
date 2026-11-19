@@ -67,7 +67,20 @@ Expected: the new tables `product_specs`, `payment_transactions`, `product_image
 | `Unknown database 'eyvora'` | The database is missing — tell me before doing anything else. |
 | `Can't connect to MySQL server` | Start the service: `Get-Service MySQL*` then `Start-Service <name>`. |
 | `mysqldump.exe not found` | MySQL is installed elsewhere; tell me the path. |
-| Don't know the root password | Stop here and ask me for a safe local reset. Do not delete data. |
+| Don't know the root password | Use `db\reset-root-password.cmd` (below). Never delete data. |
+
+### 1.4 If the root password is lost
+
+`db\reset-root-password.cmd` resets **only** the root password. Tables, rows, the `eyvora` database and the data directory are untouched.
+
+1. Right-click `db\reset-root-password.cmd` → **Run as administrator** (elevation is required to stop/start the Windows service).
+2. It stops `MySQL84`, starts `mysqld` once with an `--init-file` that runs:
+   `CREATE USER IF NOT EXISTS` / `ALTER USER ... IDENTIFIED BY` / `ACCOUNT UNLOCK` / `GRANT ALL ... WITH GRANT OPTION` / `FLUSH PRIVILEGES`.
+3. It waits until login with the new password succeeds, shuts the temporary instance down cleanly, restarts the service, and prints the result.
+4. On success the new password is **`EyvoraRoot2026#Str0ng`** (printed at the end).
+5. Put it in `backend\.env.local` as `DB_PASSWORD=` and rerun `db\run-migrations.cmd`.
+
+If it fails, it prints the tail of `%TEMP%\eyvora_root_reset.log` and restarts the service.
 
 ---
 
