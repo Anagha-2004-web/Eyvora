@@ -10,14 +10,20 @@ const WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/w
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
-// MediaPipe FaceMesh landmarks
-const LEFT_EYE_OUTER = 33;
-const RIGHT_EYE_OUTER = 263;
+// MediaPipe FaceMesh eye corners.
+// 33  = subject's right eye, which appears on the LEFT side of the image.
+// 263 = subject's left eye, which appears on the RIGHT side of the image.
+// Names below describe image position, because that is what the overlay uses.
+const IMAGE_LEFT_EYE = 33;
+const IMAGE_RIGHT_EYE = 263;
 
 /**
- * Product photos are photographed on a white background. Overlaying them directly
- * would paint a white rectangle over the face, so we flood-fill near-white pixels
- * connected to the image border to produce a transparent cut-out.
+ * Product photos are studio shots on a background that is not always white
+ * (white, light grey, cyan, beige...). Overlaying them directly would paint a
+ * solid rectangle over the face, so we:
+ *   1. learn the background colour(s) by sampling the image border,
+ *   2. flood-fill background pixels connected to the border to transparency,
+ *   3. trim the transparent margins so the frame fills the overlay box.
  * Falls back to the original image when pixel access is blocked (e.g. CORS).
  */
 function buildOverlaySource(image) {
@@ -43,10 +49,46 @@ function buildOverlaySource(image) {
 
   const pixels = imageData.data;
   const total = width * height;
-  const visited = new Uint8Array(total);
-  const queue = new Int32Array(total);
-  let head = 0;
-  let tail = 0;
+
+  // --- 1. Learn background colours from the border ------------------------
+  const buckets = new Map();
+  const sample = (x, y) => {
+    const offset = (y * width + x) * 4;
+    if (pixels[offset + 3] < 24) return;
+    const r = pixels[offset];
+    const g = pixels[offset + 1];
+    const b = pixels[offset + 2];
+    // 32-level quantisation keeps gradients together.
+    const key = `${r >> 5},${g >> 5},${b >> 5}`;
+    const entry = buckets.get(key) || { n: 0, r: 0, g: 0, b: 0 };
+    entry.n += 1;
+    entry.r += r;
+    entry.g += g;
+    entry.b += b;
+    buckets.set(key, entry);
+  };
+  const stepX = Math.max(1, Math.round(width / 80));
+  const stepY = Math.max(1, Math.round(height / 80));
+  for (let x = 0; x < width; x += stepX) {
+    sample(x, 0);
+    sample(x, height - 1);
+  }
+  for (let y = 0; y < height; y += stepY) {
+    sample(0, y);
+    sample(width - 1, y);
+  }
+  const borderTotal = [...buckets.values()].reduce((sum, entry) => sum + entry.n, 0);
+  const references = [...buckets.values()]
+    .filter((entry) => borderTotal > 0 && entry.n / borderTotal >= 0.04)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 4)
+    .map((entry) => ({
+      r: entry.r / entry.n,
+      g: entry.g / entry.n,
+      b: entry.b / entry.n,
+    }));
+
+  const CLOSE = 52; // RGB distance still treated as background
 
   const isBackground = (index) => {
     const offset = index * 4;
@@ -55,10 +97,23 @@ function buildOverlaySource(image) {
     const r = pixels[offset];
     const g = pixels[offset + 1];
     const b = pixels[offset + 2];
-    const max = Math.max(r, g, b);
+    for (let i = 0; i < references.length; i += 1) {
+      const ref = references[i];
+      const dr = r - ref.r;
+      const dg = g - ref.g;
+      const db = b - ref.b;
+      if (dr * dr + dg * dg + db * db <= CLOSE * CLOSE) return true;
+    }
+    // Plain white always counts, even when the border is mostly another colour.
     const min = Math.min(r, g, b);
-    return min > 228 && max - min < 20;
+    const max = Math.max(r, g, b);
+    return min > 238 && max - min < 12;
   };
+
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
 
   const push = (index) => {
     if (visited[index] || !isBackground(index)) return;
@@ -86,10 +141,21 @@ function buildOverlaySource(image) {
   }
 
   let removed = 0;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
   for (let i = 0; i < total; i += 1) {
     if (visited[i]) {
       pixels[i * 4 + 3] = 0;
       removed += 1;
+    } else if (pixels[i * 4 + 3] > 8) {
+      const x = i % width;
+      const y = (i / width) | 0;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
     }
   }
   if (!removed) return image;
@@ -110,7 +176,22 @@ function buildOverlaySource(image) {
   }
 
   ctx.putImageData(imageData, 0, 0);
-  return canvas;
+
+  // --- 3. Trim empty margins so the frame fills the overlay box -----------
+  if (maxX < minX || maxY < minY) return canvas;
+  const pad = 2;
+  const cropX = Math.max(0, minX - pad);
+  const cropY = Math.max(0, minY - pad);
+  const cropW = Math.min(width, maxX + pad + 1) - cropX;
+  const cropH = Math.min(height, maxY + pad + 1) - cropY;
+  if (cropW <= 0 || cropH <= 0) return canvas;
+  if (cropW === width && cropH === height) return canvas;
+
+  const trimmed = document.createElement('canvas');
+  trimmed.width = cropW;
+  trimmed.height = cropH;
+  trimmed.getContext('2d').drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+  return trimmed;
 }
 
 export default function TryOn() {
@@ -146,15 +227,18 @@ export default function TryOn() {
   const streamRef = useRef(null);
   const lastVideoTimeRef = useRef(-1);
 
-  // Product list for selector
+  // Product list for selector: the whole catalog, so frames from every
+  // category (eyeglasses, frames, sunglasses) are available for try-on.
   useEffect(() => {
     let mounted = true;
     api
-      .get('/api/products?size=60')
+      .get('/api/products?size=100')
       .then(({ data }) => {
         if (!mounted) return;
         const list = data?.content || data || [];
-        const safe = Array.isArray(list) ? list : [];
+        // Frames without any photo cannot be rendered as an overlay, so they are
+        // not offered in the try-on picker.
+        const safe = (Array.isArray(list) ? list : []).filter((item) => item.imageUrl);
         setProducts(safe);
         if (!initialProductId && safe.length) {
           const withImage = safe.find((p) => p.imageUrl) || safe[0];
@@ -166,6 +250,15 @@ export default function TryOn() {
       mounted = false;
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Group frames by category for the selector.
+  const framesByCategory = products.reduce((groups, item) => {
+    const key = item.categoryName || 'Other eyewear';
+    const bucket = groups.find((entry) => entry.category === key);
+    if (bucket) bucket.items.push(item);
+    else groups.push({ category: key, items: [item] });
+    return groups;
+  }, []);
 
   // Full product detail (needed for try-on spec and gallery)
   useEffect(() => {
@@ -300,8 +393,8 @@ export default function TryOn() {
 
   const drawOverlay = (ctx, landmarks, width, height, { mirror = false, smooth = false } = {}) => {
     if (!landmarks || landmarks.length === 0) return false;
-    const left = landmarks[LEFT_EYE_OUTER];
-    const right = landmarks[RIGHT_EYE_OUTER];
+    const left = landmarks[IMAGE_LEFT_EYE];
+    const right = landmarks[IMAGE_RIGHT_EYE];
     if (!left || !right) return false;
 
     const toX = (point) => (mirror ? 1 - point.x : point.x) * width;
@@ -310,10 +403,16 @@ export default function TryOn() {
     const leftY = left.y * height;
     const rightY = right.y * height;
 
+    // The angle must come from the unmirrored landmarks. Computing it from the
+    // mirrored x coordinates reverses the left-to-right eye vector, which spins
+    // the overlay a full 180 degrees (glasses appear upside down on the webcam).
+    // Mirroring the preview also flips the visual tilt, so negate the angle.
+    let angle = Math.atan2(right.y - left.y, right.x - left.x);
+    if (mirror) angle = -angle;
+
     let centerX = (leftX + rightX) / 2;
     let centerY = (leftY + rightY) / 2;
     let eyeDistance = Math.hypot(rightX - leftX, rightY - leftY);
-    let angle = Math.atan2(rightY - leftY, rightX - leftX);
 
     if (smooth && smoothRef.current && smoothRef.current.width === width) {
       const previous = smoothRef.current;
@@ -658,10 +757,14 @@ export default function TryOn() {
               <h3 style={{ marginTop: 0 }}>Choose a frame</h3>
               <select className="input" value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
                 <option value="">— Select a product —</option>
-                {products.map((item) => (
-                  <option key={item.pid} value={item.pid}>
-                    {item.name}
-                  </option>
+                {framesByCategory.map((group) => (
+                  <optgroup key={group.category} label={`${group.category} (${group.items.length})`}>
+                    {group.items.map((item) => (
+                      <option key={item.pid} value={item.pid}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
 
