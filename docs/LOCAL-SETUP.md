@@ -41,14 +41,14 @@ It will:
 1. Ask for the **MySQL root password** (input is hidden).
 2. Write `eyvora_pre_migration_<timestamp>.sql` to the project root.
 3. Run the read-only preflight checks.
-4. Apply `V1 → V2 → V3 → V4 → V6 → V8`, skipping any already applied.
+4. Apply `V1 → V2 → V3 → V4 → V6 → V8 → V9`, skipping any already applied.
 5. Stop on the first error.
 
 ### 1.2 Expected result
 
 - `Backup complete.`
 - Preflight counts showing 100 products, 0 users/orders.
-- `Applying V1__product_specs.sql ...` through `V8__product_images.sql`.
+- `Applying V1__product_specs.sql ...` through `V9__prescriptions.sql`.
 - `All required migrations are applied.`
 
 ### 1.3 Verify
@@ -57,7 +57,7 @@ It will:
 & 'C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe' -u root -p -e "USE eyvora; SHOW TABLES; SELECT COUNT(*) AS products FROM products; SELECT COUNT(*) AS users FROM users;"
 ```
 
-Expected: the new tables `product_specs`, `payment_transactions`, `product_images` exist; `products = 100`; `users = 0`.
+Expected: the new tables `product_specs`, `payment_transactions`, `product_images` and `user_prescriptions` exist; `products = 100`; `users = 0`.
 
 ### If it fails
 
@@ -81,6 +81,19 @@ Expected: the new tables `product_specs`, `payment_transactions`, `product_image
 5. Put it in `backend\.env.local` as `DB_PASSWORD=` and rerun `db\run-migrations.cmd`.
 
 If it fails, it prints the tail of `%TEMP%\eyvora_root_reset.log` and restarts the service.
+
+### 1.5 Demo prices and stock (optional)
+
+The imported catalog has **price 0 / stock 0**, so nothing can be bought. To make the app demonstrable, apply the bundled dummy values:
+
+```powershell
+db\run-demo-prices.cmd
+```
+
+- Only updates rows where **both** price and stock are still 0.
+- Eyeglasses ₹1,299–2,099, Frames ₹1,799–2,799, Sunglasses ₹1,499–2,699; stock 18–60.
+- Never touches names, images, descriptions, categories or keys.
+- Replace the values from **Admin → Products → Edit** when real data is available. The SQL is `db/set-demo-prices.sql`.
 
 ---
 
@@ -166,7 +179,7 @@ Invoke-RestMethod 'http://localhost:8080/api/products?size=3' | ConvertTo-Json -
 ```
 
 - Health should report `status = UP`.
-- Products should return the catalog (`totalElements = 100`; prices are still 0 until you set them).
+- Products should return the catalog (`totalElements = 100`; demo prices/stock applied via `db\run-demo-prices.cmd`).
 
 ### Common startup failures
 
@@ -217,7 +230,7 @@ and restart `npm run dev`.
    - **Active** (visible) and optionally **Featured** (home page).
 5. Save, then add **gallery images** by URL in the same dialog.
 
-Products with price 0 or stock 0 stay visible but are marked **not purchasable** — that is intentional; no prices were invented.
+Demo prices/stock can be applied with `db\run-demo-prices.cmd` (see §1.5). Products still at price 0 or stock 0 stay visible but are marked **not purchasable**.
 
 > Admin product images: the primary image is `products.image_url`; extra gallery images go to `product_images`. Nothing existing is overwritten or deleted.
 
@@ -228,12 +241,16 @@ Products with price 0 or stock 0 stay visible but are marked **not purchasable**
 1. **Log out**, then **Register** a normal user (password: 8–72 chars, letter + number).
 2. Browse **Products**, filter by category, open a product.
 3. **Add to cart** → go to **Cart** → **Checkout**.
-4. Enter the shipping address, choose **Cash on Delivery**, place the order.
-5. Check **Orders** — the order appears with payment status `unpaid`.
-6. Log back in as admin → **Admin → Orders**:
+4. Enter the shipping address, choose a lens-power option, and choose **Cash on Delivery**, then place the order.
+   - **No prescription (plano)** for clear lenses.
+   - **Use my saved power** when a prescription exists in the profile.
+   - **Enter a new power** to type sphere/cylinder/axis/add/PD; leave “Save this power to my profile” checked to reuse it later.
+5. Check **Orders** — the order appears with payment status `unpaid`, and the order detail shows the exact prescription snapshot that was used.
+6. Open **Profile → Lens prescription (power)** to add, edit, delete, or set a default saved power.
+7. Log back in as admin → **Admin → Orders**:
    - Update order status (`processing → shipped → delivered`).
    - Payment status stays `unpaid` for COD.
-7. As the user, **cancel** a pending order — stock is released.
+8. As the user, **cancel** a pending order — stock is released.
 
 ---
 
@@ -278,7 +295,7 @@ Test-mode money is simulated; live mode later requires KYC + website verificatio
 4. The overlay follows your eyes/head in real time; use the size/offset/opacity sliders to fine-tune.
 5. **Upload photo** also works for a front-facing image.
 6. **Save snapshot** downloads the composited image.
-7. **Add to cart** works once the product has a price and stock.
+The catalog now has prices/stock (via `db\run-demo-prices.cmd`), so **Add to cart** works out of the box.
 
 If the overlay is a white rectangle, the image host is blocking canvas pixel access (CORS). Use ImageKit/HTTPS images or set a transparent `tryOnOverlayUrl` in the admin editor.
 

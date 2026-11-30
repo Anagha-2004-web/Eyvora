@@ -51,10 +51,12 @@ public class SchemaGuard implements ApplicationRunner {
             requireTable(meta, catalog, "product_specs", missing, "V1__product_specs.sql");
             requireTable(meta, catalog, "payment_transactions", missing, "V3__payment_transactions.sql");
             requireTable(meta, catalog, "product_images", missing, "V8__product_images.sql");
+            requireTable(meta, catalog, "user_prescriptions", missing, "V9__prescriptions.sql");
 
             requireColumn(meta, catalog, "products", "is_featured", missing, "V2__product_merchandising.sql");
             requireColumn(meta, catalog, "products", "compare_at_price", missing, "V2__product_merchandising.sql");
             requireColumn(meta, catalog, "orders", "payment_status", missing, "V4__orders_extensions.sql");
+            requireColumn(meta, catalog, "orders", "prescription_snapshot", missing, "V9__prescriptions.sql");
 
             if (!missing.isEmpty()) {
                 String message = "Database schema is missing required objects. Apply additive migrations before starting the app: "

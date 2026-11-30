@@ -57,6 +57,9 @@ public class Order {
     @Column(name = "shipping_address", nullable = false, columnDefinition = "TEXT")
     private String shippingAddress;
 
+    @Column(name = "prescription_snapshot", columnDefinition = "TEXT")
+    private String prescriptionSnapshot;
+
     @Column(name = "payment_method", nullable = false, length = 30)
     private String paymentMethod;
 

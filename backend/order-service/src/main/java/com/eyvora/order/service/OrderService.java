@@ -12,6 +12,7 @@ import com.eyvora.order.dto.OrderItemResponse;
 import com.eyvora.order.dto.OrderResponse;
 import com.eyvora.order.dto.OrderSummaryResponse;
 import com.eyvora.order.dto.PlaceOrderRequest;
+import com.eyvora.order.dto.PrescriptionSelection;
 import com.eyvora.order.dto.UpdateOrderStatusRequest;
 import com.eyvora.order.dto.UpdatePaymentStatusRequest;
 import com.eyvora.order.entity.Order;
@@ -23,6 +24,8 @@ import com.eyvora.product.catalog.ProductCatalog;
 import com.eyvora.product.catalog.ProductSnapshot;
 import com.eyvora.product.repository.ProductRepository;
 import com.eyvora.user.repository.UserRepository;
+import com.eyvora.user.dto.PrescriptionResponse;
+import com.eyvora.user.service.PrescriptionService;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -45,16 +48,18 @@ public class OrderService {
     private final PaymentService paymentService;
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
+    private final PrescriptionService prescriptionService;
 
     public OrderService(OrderRepository orders, CartService cartService, ProductCatalog productCatalog,
                         PaymentService paymentService, ProductRepository productRepository,
-                        UserRepository userRepository) {
+                        UserRepository userRepository, PrescriptionService prescriptionService) {
         this.orders = orders;
         this.cartService = cartService;
         this.productCatalog = productCatalog;
         this.paymentService = paymentService;
         this.productRepository = productRepository;
         this.userRepository = userRepository;
+        this.prescriptionService = prescriptionService;
     }
 
     @Transactional
@@ -85,6 +90,12 @@ public class OrderService {
             throw ApiException.conflict("Checkout details for this payment could not be found. Please try again.");
         }
 
+        // The gateway must have captured exactly what this order is about to charge.
+        BigDecimal orderAmount = Money.amount(snapshot.subtotal());
+        if (tx.getAmount() == null || tx.getAmount().compareTo(orderAmount) != 0) {
+            throw ApiException.conflict("Payment amount does not match the order total. Please contact support.");
+        }
+
         // Ensure current cart still matches the paid snapshot (items, qty, amount) to avoid mismatched fulfillment.
         CheckoutSnapshot current = cartService.createCheckoutSnapshot(uid);
         if (!sameCheckout(snapshot, current)) {
@@ -109,8 +120,84 @@ public class OrderService {
         order.setPaymentMethod(paymentMethod);
         order.setPaymentStatus(paymentStatus);
         order.setShippingAddress(request.shipping().toText());
+        order.setPrescriptionSnapshot(resolvePrescription(uid, request.prescription()));
         order.setOrderDate(LocalDateTime.now());
         return order;
+    }
+
+    /**
+     * Resolves the lens-power choice into a self-contained text snapshot. A
+     * saved prescription is read from the user's account by id; a new one is
+     * taken from the request. The snapshot is stored with the order so later
+     * edits to the saved prescription never rewrite order history.
+     */
+    private String resolvePrescription(Integer uid, PrescriptionSelection selection) {
+        if (selection == null) return null;
+        String mode = selection.mode() == null ? "none" : selection.mode().trim().toLowerCase();
+        if ("saved".equals(mode)) {
+            PrescriptionResponse saved = prescriptionService.requireOwnedResponse(uid, selection.prescriptionId());
+            return formatSavedSnapshot(saved);
+        }
+        if ("new".equals(mode)) {
+            if (!hasAnyPower(selection)) {
+                throw ApiException.badRequest("Enter at least one lens power value, or choose 'No prescription'.");
+            }
+            requireAxis(selection.rightCyl(), selection.rightAxis(), "right");
+            requireAxis(selection.leftCyl(), selection.leftAxis(), "left");
+            return formatNewSnapshot(selection);
+        }
+        return null;
+    }
+
+    private boolean hasAnyPower(PrescriptionSelection selection) {
+        return selection.rightSph() != null || selection.rightCyl() != null || selection.rightAdd() != null
+                || selection.leftSph() != null || selection.leftCyl() != null || selection.leftAdd() != null;
+    }
+
+    private void requireAxis(BigDecimal cylinder, Integer axis, String eye) {
+        if (cylinder != null && cylinder.compareTo(BigDecimal.ZERO) != 0 && axis == null) {
+            throw ApiException.badRequest("Enter the " + eye + " eye axis for the cylinder value.");
+        }
+    }
+
+    private String formatSavedSnapshot(PrescriptionResponse saved) {
+        StringBuilder text = new StringBuilder();
+        text.append("Source: saved power \"").append(saved.label())
+                .append("\" (#").append(saved.prescriptionId()).append(")\n");
+        appendEye(text, "R", saved.rightSph(), saved.rightCyl(), saved.rightAxis(), saved.rightAdd());
+        appendEye(text, "L", saved.leftSph(), saved.leftCyl(), saved.leftAxis(), saved.leftAdd());
+        appendPdAndNotes(text, saved.pd(), saved.notes());
+        return text.toString().trim();
+    }
+
+    private String formatNewSnapshot(PrescriptionSelection selection) {
+        StringBuilder text = new StringBuilder("Source: new power entered at checkout\n");
+        appendEye(text, "R", selection.rightSph(), selection.rightCyl(), selection.rightAxis(), selection.rightAdd());
+        appendEye(text, "L", selection.leftSph(), selection.leftCyl(), selection.leftAxis(), selection.leftAdd());
+        appendPdAndNotes(text, selection.pd(), selection.notes());
+        return text.toString().trim();
+    }
+
+    private void appendEye(StringBuilder text, String eye, BigDecimal sph, BigDecimal cyl,
+                           Integer axis, BigDecimal addition) {
+        text.append(eye).append("  SPH ").append(formatPower(sph))
+                .append("  CYL ").append(formatPower(cyl))
+                .append("  AXIS ").append(axis == null ? "-" : axis + "\u00b0")
+                .append("  ADD ").append(formatPower(addition))
+                .append('\n');
+    }
+
+    private void appendPdAndNotes(StringBuilder text, BigDecimal pd, String notes) {
+        if (pd != null) {
+            text.append("PD ").append(pd.stripTrailingZeros().toPlainString()).append(" mm\n");
+        }
+        if (notes != null && !notes.isBlank()) {
+            text.append("Notes: ").append(notes.trim());
+        }
+    }
+
+    private String formatPower(BigDecimal value) {
+        return value == null ? "\u2014" : value.stripTrailingZeros().toPlainString();
     }
 
     private Order persistOrderWithStock(Order order, List<CheckoutLine> lines, Integer uid) {
@@ -334,6 +421,7 @@ public class OrderService {
                 order.getPaymentStatus(),
                 order.getPaymentMethod(),
                 order.getShippingAddress(),
+                order.getPrescriptionSnapshot(),
                 order.getTrackingNumber(),
                 order.getCarrier(),
                 order.getCancellationReason(),

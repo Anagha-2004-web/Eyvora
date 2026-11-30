@@ -33,9 +33,10 @@ No table is recreated. The original `eyvora db.sql` is a **full dump with `DROP 
 | 5 | `V5__addresses.sql` | Optional |
 | 6 | `V6__categories.sql` | Recommended |
 | 7 | `V7__hardening.sql` | Optional |
-| 8 | `V8__product_images.sql` | Yes — required by the gallery/admin editor |
+| 8 | `V8__product_images.sql` | Yes - required by the gallery/admin editor |
+| 9 | `V9__prescriptions.sql` | Yes - saved lens powers + order snapshot |
 
-`V5` and `V8` may be run before or after the others; `V6` and `V7` are independent. Run V1–V4 in order. `V8` never changes the primary `products.image_url`; it is required by the current backend's admin gallery and schema guard.
+`V5` and `V8` may be run before or after the others; `V6`, `V7` and `V9` are independent. Run V1-V4 in order. `V8` never changes the primary `products.image_url`; it is required by the current backend's admin gallery and schema guard. `V9` only adds the `user_prescriptions` table and one nullable column on `orders`.
 
 ---
 
@@ -55,7 +56,7 @@ Use `--result-file` rather than `>` so PowerShell does not write UTF-16.
 Open MySQL Workbench or the `mysql` client and run `00_preflight_checks.sql`. Expected:
 - 100 products, 0 users, 0 cart rows, 0 orders, 0 order items
 - 8 categories; 37 / 34 / 29 products in categories 6 / 7 / 8
-- all 100 prices `0.00`, all 100 stock `0`
+- all 100 prices `0.00`, all 100 stock `0` in the untouched import
 - `product_specs`, `payment_transactions`, `addresses` do not exist
 - `products.is_featured`, `orders.payment_status` do not exist
 
@@ -119,7 +120,7 @@ SELECT MIN(price), MAX(price), MIN(stock), MAX(stock) FROM products; -- must rem
 - Migrations are **not** auto-run by the application.
 - The admin account is bootstrapped at runtime from `ADMIN_EMAIL` / `ADMIN_PASSWORD` only when no admin exists. No BCrypt hash or plaintext password is committed to SQL.
 - `users.cpwd` is never written.
-- Product prices/stock/descriptions are never seeded or invented.
+- Product prices/stock/descriptions are never seeded by migrations. A separate, explicitly opt-in demo script (`db/set-demo-prices.sql`, run via `db\run-demo-prices.cmd`) fills dummy prices/stock only where both are still 0; replace those values from the Admin dashboard with real data.
 
 ---
 

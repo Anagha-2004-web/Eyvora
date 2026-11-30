@@ -103,6 +103,14 @@ export default function Orders() {
           <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', marginTop: '1rem' }}>
             <div><h3 style={{ marginBottom: '.4rem' }}>Shipping</h3><div style={{ whiteSpace: 'pre-wrap' }} className="muted">{selected.shippingAddress}</div></div>
             <div>
+              <h3 style={{ marginBottom: '.4rem' }}>Lens prescription</h3>
+              {selected.prescriptionSnapshot ? (
+                <div style={{ whiteSpace: 'pre-wrap', fontSize: '.9rem' }} className="muted">{selected.prescriptionSnapshot}</div>
+              ) : (
+                <div className="muted">No prescription (plano)</div>
+              )}
+            </div>
+            <div>
               <h3 style={{ marginBottom: '.4rem' }}>Payment</h3>
               <div className="muted">Method: {titleCase(selected.paymentMethod)}</div>
               <div className="muted">Status: {titleCase(selected.paymentStatus)}</div>

@@ -16,6 +16,9 @@ public record PlaceOrderRequest(
         @Valid
         ShippingRequest shipping,
 
+        @Valid
+        PrescriptionSelection prescription,
+
         String notes
 ) {
 }

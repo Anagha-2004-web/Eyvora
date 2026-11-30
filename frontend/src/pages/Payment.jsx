@@ -70,6 +70,7 @@ export default function Payment() {
                 paymentMethod: 'razorpay',
                 razorpayOrderId: response.razorpay_order_id,
                 shipping: checkoutData.shipping,
+                prescription: checkoutData.prescription || null,
               });
               sessionStorage.removeItem('eyvora_pending_checkout');
               await refresh();

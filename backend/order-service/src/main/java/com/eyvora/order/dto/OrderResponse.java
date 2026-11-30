@@ -12,6 +12,7 @@ public record OrderResponse(
         String paymentStatus,
         String paymentMethod,
         String shippingAddress,
+        String prescriptionSnapshot,
         String trackingNumber,
         String carrier,
         String cancellationReason,

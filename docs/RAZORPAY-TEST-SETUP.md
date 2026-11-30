@@ -99,3 +99,4 @@ Netbanking and wallets are also available on the Razorpay test checkout. Use the
 - Razorpay is INR-first; `RAZORPAY_CURRENCY=INR` unless the account supports other currencies.
 - No webhooks are implemented: payment verification happens synchronously in `POST /api/payments/razorpay/verify`, which is the security-critical step.
 - The app never trusts frontend success; it always re-checks amount and cart snapshot server-side.
+- Order placement re-asserts that the captured transaction amount equals the stored cart-snapshot total; a mismatch is rejected with `409` and no order is created (the paid transaction stays available for support/refund).

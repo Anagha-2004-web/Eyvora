@@ -5,17 +5,11 @@ import api, { getErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { formatCurrency } from '../utils/format';
+import { computeGlassesTransform } from '../utils/tryon';
 
 const WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
-
-// MediaPipe FaceMesh eye corners.
-// 33  = subject's right eye, which appears on the LEFT side of the image.
-// 263 = subject's left eye, which appears on the RIGHT side of the image.
-// Names below describe image position, because that is what the overlay uses.
-const IMAGE_LEFT_EYE = 33;
-const IMAGE_RIGHT_EYE = 263;
 
 /**
  * Product photos are studio shots on a background that is not always white
@@ -392,48 +386,37 @@ export default function TryOn() {
   };
 
   const drawOverlay = (ctx, landmarks, width, height, { mirror = false, smooth = false } = {}) => {
-    if (!landmarks || landmarks.length === 0) return false;
-    const left = landmarks[IMAGE_LEFT_EYE];
-    const right = landmarks[IMAGE_RIGHT_EYE];
-    if (!left || !right) return false;
+    const transform = computeGlassesTransform(landmarks, width, height, { mirror });
+    if (!transform) return false;
 
-    const toX = (point) => (mirror ? 1 - point.x : point.x) * width;
-    const leftX = toX(left);
-    const rightX = toX(right);
-    const leftY = left.y * height;
-    const rightY = right.y * height;
-
-    // The angle must come from the unmirrored landmarks. Computing it from the
-    // mirrored x coordinates reverses the left-to-right eye vector, which spins
-    // the overlay a full 180 degrees (glasses appear upside down on the webcam).
-    // Mirroring the preview also flips the visual tilt, so negate the angle.
-    let angle = Math.atan2(right.y - left.y, right.x - left.x);
-    if (mirror) angle = -angle;
-
-    let centerX = (leftX + rightX) / 2;
-    let centerY = (leftY + rightY) / 2;
-    let eyeDistance = Math.hypot(rightX - leftX, rightY - leftY);
+    let { centerX, centerY, eyeSpan, faceWidth, angle } = transform;
 
     if (smooth && smoothRef.current && smoothRef.current.width === width) {
       const previous = smoothRef.current;
-      const k = 0.45;
+      const k = 0.4;
       centerX = previous.centerX + (centerX - previous.centerX) * k;
       centerY = previous.centerY + (centerY - previous.centerY) * k;
-      eyeDistance = previous.eyeDistance + (eyeDistance - previous.eyeDistance) * k;
-      angle = previous.angle + (angle - previous.angle) * k;
+      eyeSpan = previous.eyeSpan + (eyeSpan - previous.eyeSpan) * k;
+      faceWidth = previous.faceWidth + (faceWidth - previous.faceWidth) * k;
+      // Shortest-path smoothing, so a tilt near +/-180 degrees never spins.
+      let delta = angle - previous.angle;
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      angle = previous.angle + delta * k;
     }
-    smoothRef.current = { width, centerX, centerY, eyeDistance, angle };
+    smoothRef.current = { width, centerX, centerY, eyeSpan, faceWidth, angle };
 
     const specScale = Number(product?.spec?.tryOnScale || 1);
     const specOffsetY = Number(product?.spec?.tryOnOffsetY || 0);
-    const drawWidth = eyeDistance * 2.4 * specScale * scaleAdj;
+    // A frame front is roughly as wide as the face between the cheekbones.
+    const drawWidth = faceWidth * 1.03 * specScale * scaleAdj;
     const source = overlaySource;
     const aspect =
       source == null
         ? 0.38
         : (source.height && source.width ? source.height / source.width : 0.38);
     const drawHeight = drawWidth * aspect;
-    const drawY = centerY + eyeDistance * (0.06 + specOffsetY * 0.2 + yAdj * 0.4);
+    const drawY = centerY + faceWidth * (specOffsetY * 0.2 + yAdj * 0.25);
 
     ctx.save();
     ctx.globalAlpha = opacity;
@@ -443,18 +426,18 @@ export default function TryOn() {
       ctx.drawImage(source, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
     } else {
       // Fallback guide so users still get positional feedback while an image loads.
-      const lensRadius = eyeDistance * 0.34;
+      const lensRadius = eyeSpan * 0.38;
       ctx.strokeStyle = '#111827';
-      ctx.lineWidth = Math.max(2, eyeDistance * 0.055);
+      ctx.lineWidth = Math.max(2, eyeSpan * 0.06);
       ctx.beginPath();
-      ctx.arc(-eyeDistance * 0.3, 0, lensRadius, 0, Math.PI * 2);
+      ctx.arc(-eyeSpan * 0.32, 0, lensRadius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(eyeDistance * 0.3, 0, lensRadius, 0, Math.PI * 2);
+      ctx.arc(eyeSpan * 0.32, 0, lensRadius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(-eyeDistance * 0.3 + lensRadius, 0);
-      ctx.lineTo(eyeDistance * 0.3 - lensRadius, 0);
+      ctx.moveTo(-eyeSpan * 0.32 + lensRadius, 0);
+      ctx.lineTo(eyeSpan * 0.32 - lensRadius, 0);
       ctx.stroke();
     }
     ctx.restore();

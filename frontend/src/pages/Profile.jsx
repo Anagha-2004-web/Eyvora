@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api, { getErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import PrescriptionPanel from '../components/PrescriptionPanel';
 
 export default function Profile() {
   const { user, refreshMe, setUser } = useAuth();
@@ -66,6 +67,8 @@ export default function Profile() {
           <div><button className="btn btn-secondary" type="submit" disabled={changing}>{changing ? 'Updating...' : 'Update password'}</button></div>
         </form>
       </div></div>
+
+      <PrescriptionPanel />
     </div>
   );
 }
