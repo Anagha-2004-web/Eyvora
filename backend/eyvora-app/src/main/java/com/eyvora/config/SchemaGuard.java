@@ -52,6 +52,7 @@ public class SchemaGuard implements ApplicationRunner {
             requireTable(meta, catalog, "payment_transactions", missing, "V3__payment_transactions.sql");
             requireTable(meta, catalog, "product_images", missing, "V8__product_images.sql");
             requireTable(meta, catalog, "user_prescriptions", missing, "V9__prescriptions.sql");
+            requireTable(meta, catalog, "email_notifications", missing, "V10__email_notifications.sql");
 
             requireColumn(meta, catalog, "products", "is_featured", missing, "V2__product_merchandising.sql");
             requireColumn(meta, catalog, "products", "compare_at_price", missing, "V2__product_merchandising.sql");

@@ -28,6 +28,20 @@ spring:
   jackson:
     serialization:
       write-dates-as-timestamps: false
+  mail:
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    test-connection: false
+    properties:
+      mail.smtp.auth: ${MAIL_SMTP_AUTH:true}
+      mail.smtp.starttls.enable: ${MAIL_SMTP_STARTTLS:true}
+      mail.smtp.ssl.enable: ${MAIL_SMTP_SSL:false}
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
 
 management:
   endpoints:
@@ -38,6 +52,11 @@ management:
     health:
       probes:
         enabled: true
+  health:
+    mail:
+      # Email is best-effort. An SMTP outage must never make the app unhealthy
+      # or fail the Render health check.
+      enabled: false
 
 springdoc:
   api-docs:
@@ -55,6 +74,11 @@ app:
     key-id: ${RAZORPAY_KEY_ID:}
     key-secret: ${RAZORPAY_KEY_SECRET:}
     currency: ${RAZORPAY_CURRENCY:INR}
+  mail:
+    enabled: ${MAIL_ENABLED:true}
+    from: ${MAIL_FROM:}
+    from-name: ${MAIL_FROM_NAME:Eyvora}
+    store-url: ${STORE_URL:http://localhost:5173}
   bootstrap:
     admin-email: ${ADMIN_EMAIL:}
     admin-password: ${ADMIN_PASSWORD:}

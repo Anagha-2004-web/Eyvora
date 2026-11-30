@@ -8,7 +8,7 @@
 #   1. Asks for the MySQL root password with masked input (never echoed/stored).
 #   2. Takes a timestamped logical backup: eyvora_pre_migration_<stamp>.sql
 #   3. Runs 00_preflight_checks.sql (read-only) and prints the output.
-#   4. Applies V1, V2, V3, V4, V6, V8 and V9 in order.
+#   4. Applies V1, V2, V3, V4, V6, V8, V9 and V10 in order.
 #   5. Stops immediately on any error.
 #
 # V5/V7 are optional and intentionally not applied here.
@@ -127,7 +127,9 @@ $steps = @(
     @{ File = 'V8__product_images.sql'; Expected = '1'
        Check = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'product_images';" },
     @{ File = 'V9__prescriptions.sql'; Expected = '2'
-       Check = "SELECT (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'user_prescriptions') + (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'orders' AND column_name = 'prescription_snapshot');" }
+       Check = "SELECT (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'user_prescriptions') + (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'orders' AND column_name = 'prescription_snapshot');" },
+    @{ File = 'V10__email_notifications.sql'; Expected = '1'
+       Check = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'email_notifications';" }
 )
 
 foreach ($step in $steps) {

@@ -287,7 +287,47 @@ Test-mode money is simulated; live mode later requires KYC + website verificatio
 
 ---
 
-## 8. Virtual Try-On
+## 8. Email notifications (optional)
+
+Eyvora can email a welcome message on registration and a receipt after a verified online payment. Full details: `docs/EMAIL-NOTIFICATIONS.md`.
+
+1. Edit `backend/.env.local`. A blank `MAIL_HOST` disables email and changes nothing else:
+   ```dotenv
+   MAIL_ENABLED=true
+   MAIL_HOST=smtp.gmail.com
+   MAIL_PORT=587
+   MAIL_USERNAME=youraddress@gmail.com
+   MAIL_PASSWORD=your-16-char-google-app-password
+   MAIL_FROM=youraddress@gmail.com
+   MAIL_FROM_NAME=Eyvora
+   MAIL_SMTP_AUTH=true
+   MAIL_SMTP_STARTTLS=true
+   MAIL_SMTP_SSL=false
+   STORE_URL=http://localhost:5173
+   ```
+   Gmail needs 2-Step Verification and an **App password**; never use the normal mailbox password.
+2. Apply the additive migration (creates only `email_notifications`):
+   ```powershell
+   Get-Content -Raw '.\db\migrations\draft\V10__email_notifications.sql' |
+     & 'C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe' `
+       -u root --protocol=TCP -h 127.0.0.1 -P 3306 --get-server-public-key `
+       --default-character-set=utf8mb4 eyvora
+   ```
+3. Restart the backend (`backend\run-local.cmd`).
+4. Register a new account → welcome email arrives; log in again → no second email.
+5. Buy with **Online payment** → after signature verification the receipt arrives with the real order ID, payment ID, items and total.
+6. Check delivery status:
+   ```sql
+   SELECT notification_type, status, recipient, order_id, sent_at, last_error
+   FROM email_notifications ORDER BY notification_id DESC LIMIT 10;
+   ```
+   Email failures are recorded as `failed` and never change signup, login, order or payment state.
+
+For local testing without a real provider, run Mailpit/MailHog on `127.0.0.1:1025` and set `MAIL_HOST=127.0.0.1`, `MAIL_PORT=1025`, `MAIL_SMTP_AUTH=false`, `MAIL_SMTP_STARTTLS=false`, `MAIL_FROM=no-reply@eyvora.test`.
+
+---
+
+## 9. Virtual Try-On
 
 1. Open **Try-On** from the navigation (or from a product page).
 2. Select a frame with an image.
@@ -301,13 +341,13 @@ If the overlay is a white rectangle, the image host is blocking canvas pixel acc
 
 ---
 
-## 9. Deploy
+## 10. Deploy
 
 Read `docs/DEPLOYMENT.md` in full. Short version:
 
 1. **GitHub**: push the repo (see below).
 2. **Database**: use Aiven MySQL or another managed MySQL; apply the same migrations after a backup; keep the JDBC URL with `sslMode=REQUIRED`.
-3. **Render**: create a Blueprint from `render.yaml` (Docker backend). Set `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `CORS_ALLOWED_ORIGINS`, Razorpay keys, `ADMIN_EMAIL`, `ADMIN_PASSWORD`. Health check `/actuator/health`.
+3. **Render**: create a Blueprint from `render.yaml` (Docker backend). Set `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `CORS_ALLOWED_ORIGINS`, Razorpay keys, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and (for email) `MAIL_*` + `STORE_URL`. Health check `/actuator/health`.
 4. **Vercel**: import the repo, root directory `frontend`, framework Vite. Set `VITE_API_BASE_URL=https://your-render-service.onrender.com`.
 5. Copy the Vercel URL into the backend `CORS_ALLOWED_ORIGINS` and redeploy.
 6. Smoke-test the deployed app (health, catalog, register, COD, online test payment, Try-On).
@@ -326,7 +366,7 @@ The repo is already committed locally. `.env.local`, `node_modules`, `target`, a
 
 ---
 
-## 10. Troubleshooting quick reference
+## 11. Troubleshooting quick reference
 
 | Symptom | Fix |
 |---|---|
@@ -335,6 +375,8 @@ The repo is already committed locally. `.env.local`, `node_modules`, `target`, a
 | Browser CORS error | Add the exact frontend origin to `CORS_ALLOWED_ORIGINS` and restart |
 | Product page says "not purchasable" | Set price > 0 and stock > 0 in admin |
 | Razorpay modal not opening | Keys missing/wrong, or ad-blocker; check `/api/payments/config` |
+| No welcome/receipt email | `MAIL_HOST` blank or `MAIL_ENABLED=false`; check `email_notifications` |
+| Email row says `failed` | Wrong SMTP host/port/credentials or unverified `MAIL_FROM`; see `docs/EMAIL-NOTIFICATIONS.md` |
 | Try-On model fails to load | Needs internet for MediaPipe wasm/model CDN assets |
 | Camera permission denied | Browser site settings → allow camera for `localhost:5173` |
 | `SchemaGuard` failure | Apply migrations (step 1) |

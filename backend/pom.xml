@@ -20,6 +20,7 @@
 
     <modules>
         <module>eyvora-common</module>
+        <module>notification-service</module>
         <module>user-service</module>
         <module>auth-service</module>
         <module>product-service</module>

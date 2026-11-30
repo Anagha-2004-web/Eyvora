@@ -35,8 +35,9 @@ No table is recreated. The original `eyvora db.sql` is a **full dump with `DROP 
 | 7 | `V7__hardening.sql` | Optional |
 | 8 | `V8__product_images.sql` | Yes - required by the gallery/admin editor |
 | 9 | `V9__prescriptions.sql` | Yes - saved lens powers + order snapshot |
+| 10 | `V10__email_notifications.sql` | Yes - email audit + duplicate prevention |
 
-`V5` and `V8` may be run before or after the others; `V6`, `V7` and `V9` are independent. Run V1-V4 in order. `V8` never changes the primary `products.image_url`; it is required by the current backend's admin gallery and schema guard. `V9` only adds the `user_prescriptions` table and one nullable column on `orders`.
+`V5` and `V8` may be run before or after the others; `V6`, `V7`, `V9` and `V10` are independent. Run V1-V4 in order. `V8` never changes the primary `products.image_url`; it is required by the current backend's admin gallery and schema guard. `V9` only adds the `user_prescriptions` table and one nullable column on `orders`. `V10` only adds the `email_notifications` table.
 
 ---
 

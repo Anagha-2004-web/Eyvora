@@ -5,6 +5,7 @@ import com.eyvora.auth.dto.LoginRequest;
 import com.eyvora.auth.dto.RegisterRequest;
 import com.eyvora.auth.security.JwtService;
 import com.eyvora.common.exception.ApiException;
+import com.eyvora.notification.service.EmailNotificationService;
 import com.eyvora.user.dto.UserResponse;
 import com.eyvora.user.entity.User;
 import com.eyvora.user.service.UserService;
@@ -18,11 +19,14 @@ public class AuthService {
     private final UserService userService;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final EmailNotificationService notifications;
 
-    public AuthService(UserService userService, PasswordEncoder passwordEncoder, JwtService jwtService) {
+    public AuthService(UserService userService, PasswordEncoder passwordEncoder, JwtService jwtService,
+                       EmailNotificationService notifications) {
         this.userService = userService;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -36,6 +40,9 @@ public class AuthService {
                 request.email(),
                 request.password()
         );
+        // Runs after the registration transaction commits, on a background thread.
+        // A mail failure never affects signup.
+        notifications.welcomeAfterRegistration(user.getUid(), user.getName(), user.getEmail());
         return issue(user);
     }
 

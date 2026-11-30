@@ -7,6 +7,9 @@ import com.eyvora.common.api.PageResponse;
 import com.eyvora.common.exception.ApiException;
 import com.eyvora.common.security.CurrentUser;
 import com.eyvora.common.util.Money;
+import com.eyvora.notification.dto.PaymentEmailData;
+import com.eyvora.notification.dto.PaymentEmailItem;
+import com.eyvora.notification.service.EmailNotificationService;
 import com.eyvora.order.dto.AdminDashboardResponse;
 import com.eyvora.order.dto.OrderItemResponse;
 import com.eyvora.order.dto.OrderResponse;
@@ -25,6 +28,7 @@ import com.eyvora.product.catalog.ProductSnapshot;
 import com.eyvora.product.repository.ProductRepository;
 import com.eyvora.user.repository.UserRepository;
 import com.eyvora.user.dto.PrescriptionResponse;
+import com.eyvora.user.entity.User;
 import com.eyvora.user.service.PrescriptionService;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -32,6 +36,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -39,6 +45,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class OrderService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
     private static final Set<String> CANCELLABLE_STATUSES = Set.of(Order.STATUS_PENDING, Order.STATUS_PROCESSING);
 
@@ -49,10 +57,12 @@ public class OrderService {
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
     private final PrescriptionService prescriptionService;
+    private final EmailNotificationService notifications;
 
     public OrderService(OrderRepository orders, CartService cartService, ProductCatalog productCatalog,
                         PaymentService paymentService, ProductRepository productRepository,
-                        UserRepository userRepository, PrescriptionService prescriptionService) {
+                        UserRepository userRepository, PrescriptionService prescriptionService,
+                        EmailNotificationService notifications) {
         this.orders = orders;
         this.cartService = cartService;
         this.productCatalog = productCatalog;
@@ -60,6 +70,7 @@ public class OrderService {
         this.productRepository = productRepository;
         this.userRepository = userRepository;
         this.prescriptionService = prescriptionService;
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -109,7 +120,37 @@ public class OrderService {
         order.setStatus(Order.STATUS_PROCESSING);
         Order saved = persistOrderWithStock(order, snapshot.items(), uid);
         paymentService.attachOrder(razorpayOrderId, uid, saved.getOrderId());
-        return toDetail(saved, snapshot.items());
+        OrderResponse detail = toDetail(saved, snapshot.items());
+        sendPaymentReceipt(uid, tx, detail);
+        return detail;
+    }
+
+    /**
+     * Queues the receipt from the committed order + verified transaction.
+     * Runs only on the online (verified) path, so failed/cancelled payments
+     * never reach it. The email layer is asynchronous and failure-isolated.
+     */
+    private void sendPaymentReceipt(Integer uid, PaymentTransaction tx, OrderResponse detail) {
+        User user = userRepository.findById(uid).orElse(null);
+        if (user == null || user.getEmail() == null || user.getEmail().isBlank()) {
+            log.warn("Skipping payment receipt for order {}: customer email is unavailable.", detail.orderId());
+            return;
+        }
+        List<PaymentEmailItem> items = detail.items() == null ? List.of() : detail.items().stream()
+                .map(i -> new PaymentEmailItem(i.productName(), i.quantity(), i.pricePerUnit(), i.totalPrice()))
+                .toList();
+        notifications.paymentConfirmed(new PaymentEmailData(
+                detail.orderId(),
+                uid,
+                user.getName(),
+                user.getEmail(),
+                tx.getRazorpayPaymentId(),
+                tx.getVerifiedAt() != null ? tx.getVerifiedAt() : detail.orderDate(),
+                "Online payment (Razorpay)",
+                items,
+                detail.totalAmount(),
+                detail.shippingAddress()
+        ));
     }
 
     private Order buildOrder(Integer uid, CheckoutSnapshot snapshot, String paymentMethod,
