@@ -117,7 +117,7 @@ DB_PASSWORD=<your MySQL root password>
 
 JWT_SECRET=<48+ random characters>
 JWT_EXPIRY_MINUTES=120
-CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174
 
 # Leave blank until you create the Razorpay test account
 RAZORPAY_KEY_ID=
@@ -144,6 +144,8 @@ $b = New-Object byte[] 48
 Paste the output as `JWT_SECRET`.
 
 > The admin bootstrap **promotes an existing account** with that email but keeps its existing password. Use an email that is not registered yet, or register it first and use that password.
+
+> **CORS:** `CORS_ALLOWED_ORIGINS` must contain the exact origin in the browser address bar, including the port. The default allows Vite on `5173` and, if that port is already taken, `5174`. If Vite prints a different port, either add that origin here or stop the duplicate dev server. Never point this at a different hostname than the one you opened, and in production set it to the deployed frontend URL.
 
 ### 2.3 Check the resolved config
 
@@ -372,7 +374,8 @@ The repo is already committed locally. `.env.local`, `node_modules`, `target`, a
 |---|---|
 | `npm` blocked by execution policy | Use `& 'D:\node js\npm.cmd' ...` |
 | 401 after restarting backend | `JWT_SECRET` changed; log in again |
-| Browser CORS error | Add the exact frontend origin to `CORS_ALLOWED_ORIGINS` and restart |
+| Browser CORS error | The page origin is not in `CORS_ALLOWED_ORIGINS`; add the exact `scheme://host:port` (e.g. Vite fell back to `:5174`) and restart the backend |
+| `OPTIONS` preflight returns 403 | Same cause: Spring's CORS filter rejects unlisted origins before authorization; fix `CORS_ALLOWED_ORIGINS` (do not open all endpoints) |
 | Product page says "not purchasable" | Set price > 0 and stock > 0 in admin |
 | Razorpay modal not opening | Keys missing/wrong, or ad-blocker; check `/api/payments/config` |
 | No welcome/receipt email | `MAIL_HOST` blank or `MAIL_ENABLED=false`; check `email_notifications` |
