@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { formatCurrency } from '../utils/format';
 import { computeGlassesTransform } from '../utils/tryon';
+import tryonFramePids from '../data/tryonFrames.json';
 
 const WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
 const MODEL_URL =
@@ -200,6 +201,7 @@ export default function TryOn() {
   const [product, setProduct] = useState(null);
   const [overlaySource, setOverlaySource] = useState(null);
   const [overlayCut, setOverlayCut] = useState(false);
+  const [overlayNotice, setOverlayNotice] = useState('');
   const [mode, setMode] = useState('webcam');
   const [status, setStatus] = useState('idle');
   const [message, setMessage] = useState('');
@@ -230,9 +232,12 @@ export default function TryOn() {
       .then(({ data }) => {
         if (!mounted) return;
         const list = data?.content || data || [];
-        // Frames without any photo cannot be rendered as an overlay, so they are
-        // not offered in the try-on picker.
-        const safe = (Array.isArray(list) ? list : []).filter((item) => item.imageUrl);
+        // Only frames with a clean, pre-cut transparent overlay are offered in
+        // the picker. The rest would paint their photo background over the face.
+        const overlayPids = new Set((tryonFramePids || []).map(Number));
+        const safe = (Array.isArray(list) ? list : []).filter(
+          (item) => item.imageUrl && overlayPids.has(Number(item.pid)),
+        );
         setProducts(safe);
         if (!initialProductId && safe.length) {
           const withImage = safe.find((p) => p.imageUrl) || safe[0];
@@ -274,27 +279,39 @@ export default function TryOn() {
     };
   }, [selectedId]);
 
-  // Build transparent overlay from the chosen product image / custom overlay
+  // Overlays are pre-cut to real transparency in public/frames/<pid>.png, so a
+  // studio background can never paint a rectangle over the face. Products whose
+  // photo could not be cut cleanly fall back to a guide outline.
   useEffect(() => {
-    const url = product?.spec?.tryOnOverlayUrl || product?.gallery?.[0] || product?.imageUrl;
+    const pid = Number(product?.pid);
+    const specUrl = product?.spec?.tryOnOverlayUrl;
+    const usable = Number.isFinite(pid) && tryonFramePids.includes(pid);
+    const url = usable ? `/frames/${pid}.png?v=2` : specUrl;
+
     if (!url) {
       setOverlaySource(null);
       setOverlayCut(false);
+      setOverlayNotice(
+        product ? 'This frame’s photo cannot be overlaid cleanly — pick another frame.' : '',
+      );
       return undefined;
     }
+
     let cancelled = false;
     const image = new Image();
-    image.crossOrigin = 'anonymous';
+    if (!usable) image.crossOrigin = 'anonymous';
     image.onload = () => {
       if (cancelled) return;
-      const source = buildOverlaySource(image);
+      const source = usable ? image : buildOverlaySource(image);
       setOverlaySource(source);
-      setOverlayCut(source !== image);
+      setOverlayCut(true);
+      setOverlayNotice('');
     };
     image.onerror = () => {
       if (cancelled) return;
       setOverlaySource(null);
       setOverlayCut(false);
+      setOverlayNotice('The overlay image could not be loaded.');
     };
     image.src = url;
     return () => {
@@ -612,8 +629,14 @@ export default function TryOn() {
             Real-time face tracking with your camera, or upload a front-facing photo.
           </p>
         </div>
-        <div className="pill">{overlayCut ? 'Background auto-removed' : 'Overlay ready'}</div>
+        <div className="pill">{overlayCut ? 'Transparent overlay ready' : 'Overlay ready'}</div>
       </div>
+
+      {overlayNotice && (
+        <div className="alert info" style={{ marginBottom: '1rem' }}>
+          {overlayNotice}
+        </div>
+      )}
 
       {error && (
         <div className="alert error" style={{ marginBottom: '1rem' }}>
@@ -738,7 +761,7 @@ export default function TryOn() {
           <div className="card">
             <div className="card-body">
               <h3 style={{ marginTop: 0 }}>Choose a frame</h3>
-              <select className="input" value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+              <select className="input" key={products.length} value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
                 <option value="">— Select a product —</option>
                 {framesByCategory.map((group) => (
                   <optgroup key={group.category} label={`${group.category} (${group.items.length})`}>
