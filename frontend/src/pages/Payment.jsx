@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { getErrorMessage } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { formatCurrency } from '../utils/format';
 
@@ -23,6 +24,7 @@ function loadRazorpayScript() {
 
 export default function Payment() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { refresh } = useCart();
   const [status, setStatus] = useState('initializing'); // initializing | ready | processing | success | error
   const [message, setMessage] = useState('Preparing secure payment...');
@@ -57,6 +59,20 @@ export default function Payment() {
           name: data.name || 'Eyvora',
           description: data.description || 'Eyewear order payment',
           order_id: data.razorpayOrderId,
+          prefill: {
+            name: checkoutData.shipping.fullName || '',
+            contact: checkoutData.shipping.phone || '',
+            email: user?.email || '',
+          },
+          // Promote UPI to the top of the method list when the account has it
+          // enabled. show_default_blocks keeps Cards, Netbanking, Wallet and
+          // Pay Later available, so nothing is hidden if UPI is unavailable.
+          config: {
+            display: {
+              sequence: ['method.upi'],
+              preferences: { show_default_blocks: true },
+            },
+          },
           handler: async function (response) {
             setStatus('processing');
             setMessage('Verifying payment and placing your order...');
@@ -104,7 +120,7 @@ export default function Payment() {
       }
     }
     start();
-  }, [navigate, refresh]);
+  }, [navigate, refresh, user]);
 
   return (
     <div style={{ maxWidth: 640, margin: '0 auto' }}>
