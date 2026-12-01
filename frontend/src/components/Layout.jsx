@@ -47,6 +47,7 @@ export default function Layout() {
         <div className="container footer-inner">
           <span>© {new Date().getFullYear()} Eyvora Eyewear</span>
           <span>Premium eyewear with virtual try-on</span>
+          <Link to="/admin/login" style={{ fontSize: '.85rem' }}>Staff login</Link>
         </div>
       </footer>
     </div>

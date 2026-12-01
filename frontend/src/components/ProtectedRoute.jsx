@@ -6,7 +6,7 @@ export default function ProtectedRoute({ children, admin = false }) {
   const location = useLocation();
 
   if (loading) return <div className="spinner" aria-label="Loading" />;
-  if (!isAuthenticated) return <Navigate to="/login" replace state={{ from: location }} />;
-  if (admin && !isAdmin) return <Navigate to="/" replace />;
+  if (!isAuthenticated) return <Navigate to={admin ? '/admin/login' : '/login'} replace state={{ from: location }} />;
+  if (admin && !isAdmin) return <Navigate to="/admin/login" replace state={{ from: location }} />;
   return children;
 }

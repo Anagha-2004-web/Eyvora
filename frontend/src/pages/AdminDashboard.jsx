@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import api, { getErrorMessage } from '../api/client';
 import AdminProductEditor from '../components/AdminProductEditor';
+import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate, titleCase } from '../utils/format';
 
 export default function AdminDashboard() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const [tab, setTab] = useState('overview');
   const [stats, setStats] = useState(null);
   const [orders, setOrders] = useState([]);
@@ -118,7 +122,26 @@ export default function AdminDashboard() {
 
   return (
     <div>
-      <div className="page-header"><h1>Admin dashboard</h1></div>
+      <div className="page-header">
+        <div>
+          <h1 style={{ marginBottom: '.25rem' }}>Admin dashboard</h1>
+          <p className="muted" style={{ margin: 0 }}>
+            Signed in as {user?.email || user?.name || 'administrator'}
+          </p>
+        </div>
+        <div className="toolbar" style={{ marginBottom: 0 }}>
+          <Link to="/" className="btn btn-secondary btn-sm">View store</Link>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={async () => {
+              await logout();
+              navigate('/admin/login', { replace: true });
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      </div>
       {msg && <div className="alert success" style={{ marginBottom: '1rem' }}>{msg}</div>}
       {error && <div className="alert error" style={{ marginBottom: '1rem' }}>{error}</div>}
 
