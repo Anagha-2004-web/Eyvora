@@ -220,6 +220,9 @@ export default function TryOn() {
   const [opacity, setOpacity] = useState(0.95);
   const [cartMessage, setCartMessage] = useState('');
   const [adding, setAdding] = useState(false);
+  // Preview frame aspect ratio, synced to the camera/photo so both the video
+  // canvas and the 3D overlay share exactly the same box (no letterbox drift).
+  const [previewAspect, setPreviewAspect] = useState('4 / 3');
 
   // Automatic frame-size recommendation from the detected face (cheekbone
   // width as a fraction of image width). Stored in localStorage so it can be
@@ -253,30 +256,68 @@ export default function TryOn() {
   const threeRef = useRef(null);
 
   useEffect(() => {
-    setThreeDEnabled(!!window.THREE);
-    const timer = setInterval(() => setThreeDEnabled(!!window.THREE), 800);
+    // Enable 3D as soon as Three.js is available, then stop polling so the
+    // user's manual 3D On/Off choice is respected.
+    if (window.THREE) {
+      setThreeDEnabled(true);
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      if (window.THREE) {
+        setThreeDEnabled(true);
+        clearInterval(timer);
+      }
+    }, 800);
     return () => clearInterval(timer);
   }, []);
 
+  const setThreeSize = (width, height) => {
+    const r = threeRef.current;
+    if (!r) return;
+    const { THREE, renderer, camera, canvas } = r;
+    canvas.width = width;
+    canvas.height = height;
+    // false = don't touch CSS size; CSS keeps the canvas responsive while the
+    // drawing buffer matches the video so pixel coordinates line up exactly.
+    renderer.setSize(width, height, false);
+    const fov = 45;
+    // Distance at which 1 world unit equals 1 screen pixel at z = 0.
+    const distance = height / (2 * Math.tan((fov * Math.PI) / 180 / 2));
+    camera.position.set(0, 0, distance);
+    camera.aspect = width / Math.max(height, 1);
+    camera.fov = fov;
+    camera.near = 0.1;
+    camera.far = distance * 4;
+    camera.updateProjectionMatrix();
+    r.distance = distance;
+    r.width = width;
+    r.height = height;
+  };
+
   const initThree = (width, height) => {
     const THREE = window.THREE;
-    if (!THREE || threeRef.current) return;
+    if (!THREE) return;
     const canvas = threeCanvasRef.current;
     if (!canvas) return;
+    if (threeRef.current) {
+      const r = threeRef.current;
+      if (r.width !== width || r.height !== height) setThreeSize(width, height);
+      return;
+    }
     try {
-      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: false });
-      renderer.setSize(width, height);
+      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: false, preserveDrawingBuffer: true });
       renderer.setClearColor(0x000000, 0);
-      const camera = new THREE.PerspectiveCamera(45, width / Math.max(height, 1), 0.1, 1200);
-      camera.position.set(0, 0, 700);
-      camera.lookAt(0, 0, 0);
+      const camera = new THREE.PerspectiveCamera(45, width / Math.max(height, 1), 0.1, 10000);
       const scene = new THREE.Scene();
       const plane = new THREE.Mesh(
         new THREE.PlaneGeometry(1, 1),
-        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.97, side: THREE.DoubleSide }),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.97, side: THREE.DoubleSide, depthTest: false }),
       );
+      plane.rotation.order = 'YXZ';
+      plane.renderOrder = 1;
       scene.add(plane);
-      threeRef.current = { THREE, renderer, camera, scene, plane };
+      threeRef.current = { THREE, renderer, camera, scene, plane, canvas };
+      setThreeSize(width, height);
       setThreeReady(true);
     } catch {
       setThreeReady(false);
@@ -290,7 +331,8 @@ export default function TryOn() {
       new r.THREE.TextureLoader().load(url, (tex) => {
         r.plane.material.map = tex;
         r.plane.material.needsUpdate = true;
-        tex.encoding = r.THREE.sRGBEncoding;
+        if ('colorSpace' in tex) tex.colorSpace = r.THREE.SRGBColorSpace;
+        else tex.encoding = r.THREE.sRGBEncoding;
       });
     } catch {
       /* texture load failure: plane stays untextured */
@@ -298,31 +340,41 @@ export default function TryOn() {
   };
 
   const updateThreeFrame = (transform, matrix, width, height, source) => {
-    const r = threeRef.current;
+    let r = threeRef.current;
     if (!r || !transform || !source) return;
     const { plane, camera, renderer, scene } = r;
+    if (r.width !== width || r.height !== height) setThreeSize(width, height);
+
     const aspect = source.height && source.width ? source.height / source.width : 0.38;
 
-    // Place the plane at the detected face center (image px -> Three space).
-    plane.position.set(transform.centerX - width / 2, -(transform.centerY - height / 2), -420);
+    // Same size/position maths as the 2D overlay, converted from image pixels
+    // (origin top-left, y down) to Three world units (origin centre, y up).
+    const specScale = Number(product?.spec?.tryOnScale || 1);
+    const specOffsetY = Number(product?.spec?.tryOnOffsetY || 0);
+    const drawWidth = Math.max(transform.faceWidth * 1.03 * specScale * scaleAdj, 1);
+    const drawHeight = drawWidth * aspect;
+    const centerY = transform.drawY ?? transform.centerY;
+    const tx = transform.centerX - width / 2;
+    const ty = -(centerY - height / 2);
 
-    // Scale the plane to the detected face width so the frame keeps realistic
-    // proportions as the user moves closer or farther.
-    const fw = Math.max(transform.faceWidth || 0, 1);
-    plane.scale.set(fw * 0.9, fw * 0.9 * aspect, 1);
+    plane.position.set(tx, ty, 0);
+    plane.scale.set(drawWidth, drawHeight, 1);
 
-    // Orient the plane using the face's 3D transformation matrix (head pose),
-    // so the frame pitches/yaws/rolls naturally with the head.
+    // Roll (head tilt) from the eye line; pitch/yaw from the MediaPipe head
+    // pose matrix so the frame turns/nods with the head.
+    let pitch = 0;
+    let yaw = 0;
     if (matrix) {
       try {
         const m = new r.THREE.Matrix4().fromArray(matrix);
-        const q = new r.THREE.Quaternion();
-        m.decompose(new r.THREE.Vector3(), q, new r.THREE.Vector3());
-        plane.quaternion.copy(q);
+        const euler = new r.THREE.Euler().setFromMatrix(m, 'YXZ');
+        pitch = euler.x * 0.5;
+        yaw = -euler.y * 0.5;
       } catch {
         /* keep previous orientation */
       }
     }
+    plane.rotation.set(pitch, yaw, transform.angle);
 
     renderer.render(scene, camera);
   };
@@ -445,6 +497,16 @@ export default function TryOn() {
     };
   }, [product]);
 
+  // Keep the 3D frame texture in sync with the selected product, including the
+  // case where 3D becomes ready after the product was chosen.
+  useEffect(() => {
+    if (!threeReady) return;
+    const pid = Number(selectedId || product?.pid);
+    if (Number.isFinite(pid) && tryonFramePids.includes(pid)) {
+      loadFrameTexture(`/frames/${pid}.png?v=2`);
+    }
+  }, [threeReady, selectedId, product]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Initialize the face landmarker once
   useEffect(() => {
     let cancelled = false;
@@ -529,7 +591,7 @@ export default function TryOn() {
     }
   };
 
-  const drawOverlay = (ctx, landmarks, width, height, { mirror = false, smooth = false } = {}) => {
+  const drawOverlay = (ctx, landmarks, width, height, { mirror = false, smooth = false, draw = true } = {}) => {
     const transform = computeGlassesTransform(landmarks, width, height, { mirror });
     if (!transform) return { drawn: false, transform: null };
 
@@ -562,30 +624,32 @@ export default function TryOn() {
     const drawHeight = drawWidth * aspect;
     const drawY = centerY + faceWidth * (specOffsetY * 0.2 + yAdj * 0.25);
 
-    ctx.save();
-    ctx.globalAlpha = opacity;
-    ctx.translate(centerX, drawY);
-    ctx.rotate(angle);
-    if (source) {
-      ctx.drawImage(source, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
-    } else {
-      // Fallback guide so users still get positional feedback while an image loads.
-      const lensRadius = eyeSpan * 0.38;
-      ctx.strokeStyle = '#111827';
-      ctx.lineWidth = Math.max(2, eyeSpan * 0.06);
-      ctx.beginPath();
-      ctx.arc(-eyeSpan * 0.32, 0, lensRadius, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(eyeSpan * 0.32, 0, lensRadius, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(-eyeSpan * 0.32 + lensRadius, 0);
-      ctx.lineTo(eyeSpan * 0.32 - lensRadius, 0);
-      ctx.stroke();
+    if (draw) {
+      ctx.save();
+      ctx.globalAlpha = opacity;
+      ctx.translate(centerX, drawY);
+      ctx.rotate(angle);
+      if (source) {
+        ctx.drawImage(source, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+      } else {
+        // Fallback guide so users still get positional feedback while an image loads.
+        const lensRadius = eyeSpan * 0.38;
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = Math.max(2, eyeSpan * 0.06);
+        ctx.beginPath();
+        ctx.arc(-eyeSpan * 0.32, 0, lensRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(eyeSpan * 0.32, 0, lensRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-eyeSpan * 0.32 + lensRadius, 0);
+        ctx.lineTo(eyeSpan * 0.32 - lensRadius, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
-    ctx.restore();
-    return { drawn: true, transform: { centerX, centerY, eyeSpan, faceWidth, angle } };
+    return { drawn: true, transform: { centerX, centerY, drawY, eyeSpan, faceWidth, angle } };
   };
 
   const renderVideoFrame = () => {
@@ -603,11 +667,11 @@ export default function TryOn() {
           canvas.width = width;
           canvas.height = height;
           smoothRef.current = null;
-          if (threeDEnabled && !threeReady && window.THREE && threeCanvasRef.current) {
-            initThree(width, height);
-            threeCanvasRef.current.width = width;
-            threeCanvasRef.current.height = height;
-          }
+        }
+        // Make sure the WebGL overlay exists and matches the video size. The
+        // canvas is mounted whenever 3D is enabled, so the ref is available.
+        if (threeDEnabled && window.THREE && threeCanvasRef.current) {
+          initThree(width, height);
         }
         const ctx = canvas.getContext('2d');
         ctx.clearRect(0, 0, width, height);
@@ -624,21 +688,22 @@ export default function TryOn() {
           const faces = detection?.faceLandmarks || [];
           const faceMatrix = detection?.facialTransformationMatrices?.[0];
           if (faces.length > 0) {
-            let drawn = false;
-            let transform = null;
-            if (!threeDEnabled) {
-              const result = drawOverlay(ctx, faces[0], width, height, { mirror: true, smooth: true });
-              drawn = result.drawn;
-              transform = result.transform;
-            } else {
-              transform = computeGlassesTransform(faces[0], width, height, { mirror: true, smooth: true });
-              drawn = !!transform;
-            }
+            // Compute the (smoothed) transform once. In 3D mode we let the
+            // WebGL plane draw the frame, so skip the 2D image draw but keep
+            // the video preview visible underneath.
+            const use3D = threeDEnabled && threeReady;
+            const result = drawOverlay(ctx, faces[0], width, height, {
+              mirror: true,
+              smooth: true,
+              draw: !use3D,
+            });
+            const transform = result.transform;
+            const drawn = result.drawn;
             if (transform && transform.faceWidth > 0) {
               const size = recommendSize(transform.faceWidth, width);
               recordRecommendation(size, 'high');
             }
-            if (threeDEnabled && threeReady && transform) {
+            if (use3D && transform) {
               updateThreeFrame(transform, faceMatrix, width, height, overlaySource);
             }
             setMessage(
@@ -678,6 +743,9 @@ export default function TryOn() {
       }
       smoothRef.current = null;
       lastVideoTimeRef.current = -1;
+      const vw = videoRef.current?.videoWidth || 0;
+      const vh = videoRef.current?.videoHeight || 0;
+      if (vw && vh) setPreviewAspect(`${vw} / ${vh}`);
       setStatus('running');
       setMessage('Camera active. Looking for your face…');
       rafRef.current = requestAnimationFrame(renderVideoFrame);
@@ -710,6 +778,7 @@ export default function TryOn() {
     const width = image.naturalWidth;
     const height = image.naturalHeight;
     if (!width || !height) return;
+    setPreviewAspect(`${width} / ${height}`);
 
     canvas.width = width;
     canvas.height = height;
@@ -717,27 +786,29 @@ export default function TryOn() {
     ctx.clearRect(0, 0, width, height);
     ctx.drawImage(image, 0, 0, width, height);
 
+    if (threeDEnabled && window.THREE && threeCanvasRef.current) {
+      initThree(width, height);
+    }
+
     try {
       ensureLandmarkerMode('IMAGE');
       const detection = landmarker.detect(image);
       const faces = detection?.faceLandmarks || [];
       const faceMatrix = detection?.facialTransformationMatrices?.[0];
       if (faces.length > 0) {
-        let drawn = false;
-        let transform = null;
-        if (!threeDEnabled) {
-          const result = drawOverlay(ctx, faces[0], width, height, { mirror: false, smooth: false });
-          drawn = result.drawn;
-          transform = result.transform;
-        } else {
-          transform = computeGlassesTransform(faces[0], width, height, { mirror: false, smooth: false });
-          drawn = !!transform;
-        }
+        const use3D = threeDEnabled && threeReady;
+        const result = drawOverlay(ctx, faces[0], width, height, {
+          mirror: false,
+          smooth: false,
+          draw: !use3D,
+        });
+        const transform = result.transform;
+        const drawn = result.drawn;
         if (transform && transform.faceWidth > 0) {
           const size = recommendSize(transform.faceWidth, width);
           recordRecommendation(size, 'high');
         }
-        if (threeDEnabled && threeReady && transform) {
+        if (use3D && transform) {
           updateThreeFrame(transform, faceMatrix, width, height, overlaySource);
         }
         setMessage('Face detected on your photo.');
@@ -754,14 +825,26 @@ export default function TryOn() {
     if (mode !== 'photo' || !photoUrl) return undefined;
     const timer = setTimeout(detectOnPhoto, 40);
     return () => clearTimeout(timer);
-  }, [mode, photoUrl, overlaySource, scaleAdj, yAdj, opacity, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, photoUrl, overlaySource, scaleAdj, yAdj, opacity, selectedId, threeDEnabled, threeReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const takeSnapshot = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    let output = canvas;
+    const gl = threeCanvasRef.current;
+    if (threeDEnabled && threeReady && gl && gl.width && gl.height) {
+      // Compose the video/photo layer and the transparent 3D frame layer.
+      const composed = document.createElement('canvas');
+      composed.width = canvas.width;
+      composed.height = canvas.height;
+      const ctx = composed.getContext('2d');
+      ctx.drawImage(canvas, 0, 0, composed.width, composed.height);
+      ctx.drawImage(gl, 0, 0, composed.width, composed.height);
+      output = composed;
+    }
     const link = document.createElement('a');
     link.download = `eyvora-tryon-${Date.now()}.png`;
-    link.href = canvas.toDataURL('image/png');
+    link.href = output.toDataURL('image/png');
     link.click();
   };
 
@@ -847,21 +930,21 @@ export default function TryOn() {
         </div>
       )}
 
-      <div className="split" style={{ gridTemplateColumns: 'minmax(0, 1.35fr) 330px' }}>
+      <div className="tryon-layout">
         <div className="card">
           <div className="card-body">
             <div
               style={{
                 position: 'relative',
                 width: '100%',
-                aspectRatio: '4 / 3',
+                aspectRatio: previewAspect,
                 background: '#0b1220',
                 borderRadius: 12,
                 overflow: 'hidden',
               }}
             >
               <video ref={videoRef} playsInline muted style={{ display: 'none' }} />
-              {threeDEnabled && threeReady && (
+              {threeDEnabled && window.THREE && (
                 <canvas
                   ref={threeCanvasRef}
                   style={{
@@ -869,18 +952,21 @@ export default function TryOn() {
                     inset: 0,
                     width: '100%',
                     height: '100%',
-                    transform: 'scaleX(-1)',
+                    objectFit: 'contain',
                     pointerEvents: 'none',
+                    zIndex: 2,
                   }}
                 />
               )}
               <canvas
                 ref={canvasRef}
                 style={{
+                  position: 'relative',
+                  zIndex: 1,
                   width: '100%',
                   height: '100%',
                   objectFit: 'contain',
-                  display: threeDEnabled && threeReady ? 'none' : 'block',
+                  display: 'block',
                 }}
               />
               {mode === 'photo' && photoUrl && (
@@ -971,8 +1057,14 @@ export default function TryOn() {
                 Stop camera
               </button>
               <button
-                className={`btn btn-outline ${threeDEnabled ? 'btn-primary' : ''}`}
-                onClick={() => setThreeDEnabled((p) => !p && !!window.THREE)}
+                className={`btn ${threeDEnabled ? 'btn-primary' : 'btn-outline'}`}
+                onClick={() => {
+                  setThreeDEnabled((prev) => {
+                    const next = !prev && !!window.THREE;
+                    if (!next) disposeThree();
+                    return next;
+                  });
+                }}
                 disabled={!window.THREE}
                 title={!window.THREE ? '3D try-on library not loaded' : 'Toggle realistic 3D frame rendering'}
               >

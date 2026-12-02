@@ -25,11 +25,11 @@ export default function PrescriptionForm({ value, onChange, showLabel = true, id
     return (
       <div className="card" style={{ padding: '.85rem', boxShadow: 'none', minWidth: 0, display: 'grid', gap: '.55rem' }}>
         <div style={{ fontWeight: 650, marginBottom: '.1rem' }}>{title}</div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(150px, 1fr))', gap: '.55rem .75rem' }}>
-          {numberField(`${prefix}Sph`, 'Sphere', '-1.00', '0.25', '-20', '20')}
-          {numberField(`${prefix}Cyl`, 'Cylinder', '-0.50', '0.25', '-10', '10')}
-          {numberField(`${prefix}Axis`, 'Axis', '90', '1', '0', '180')}
-          {numberField(`${prefix}Add`, 'Add', '1.00', '0.25', '0', '5')}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '.55rem .75rem' }}>
+          {numberField(`${prefix}Sph`, 'Sphere (SPH)', '-1.00', '0.25', '-20', '20')}
+          {numberField(`${prefix}Cyl`, 'Cylinder (CYL)', '-0.50', '0.25', '-10', '10')}
+          {numberField(`${prefix}Axis`, 'Axis (AXIS)', '90', '1', '0', '180')}
+          {numberField(`${prefix}Add`, 'Add (ADD)', '1.00', '0.25', '0', '5')}
         </div>
       </div>
     );
@@ -53,14 +53,14 @@ export default function PrescriptionForm({ value, onChange, showLabel = true, id
       )}
 
       {/* Right and left eye cards sit side by side on wide screens and stack on narrow screens. */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '.9rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: '.9rem' }}>
         {eyeCard('right', 'Right eye (OD)')}
         {eyeCard('left', 'Left eye (OS)')}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '.9rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '.9rem' }}>
         {numberField('pd', 'Pupillary distance (PD), mm', '63', '0.5', '40', '90')}
-        <div className="field" style={{ minWidth: 0, display: 'contents' }}>
+        <div className="field" style={{ minWidth: 0 }}>
           <label htmlFor={`${idPrefix}-notes`}>Notes (optional)</label>
           <input
             id={`${idPrefix}-notes`}
