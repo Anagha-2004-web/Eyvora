@@ -32,11 +32,12 @@ public class ProductController {
             @RequestParam(required = false) Boolean featured,
             @RequestParam(required = false) String gender,
             @RequestParam(required = false) String shape,
+            @RequestParam(required = false) String frameSize,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "12") int size,
             @RequestParam(required = false) String sort
     ) {
-        return products.list(q, categoryId, minPrice, maxPrice, inStock, featured, gender, shape, true, page, size, sort);
+        return products.list(q, categoryId, minPrice, maxPrice, inStock, featured, gender, shape, frameSize, true, page, size, sort);
     }
 
     @GetMapping("/featured")

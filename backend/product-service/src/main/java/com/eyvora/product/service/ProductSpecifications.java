@@ -88,4 +88,13 @@ public final class ProductSpecifications {
         String value = shape.trim().toLowerCase();
         return (root, query, cb) -> cb.equal(cb.lower(root.join("spec", JoinType.LEFT).get("frameShape")), value);
     }
+
+    public static Specification<Product> size(String size) {
+        if (size == null || size.isBlank()) {
+            return null;
+        }
+        String value = "%" + size.trim().toLowerCase() + "%";
+        return (root, query, cb) -> cb.like(
+                cb.lower(cb.coalesce(root.join("spec", JoinType.LEFT).get("frameSize"), "")), value);
+    }
 }

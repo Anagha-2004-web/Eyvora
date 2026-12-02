@@ -2,7 +2,7 @@ export default function PrescriptionForm({ value, onChange, showLabel = true, id
   const set = (field) => (event) => onChange({ ...value, [field]: event.target.value });
 
   const numberField = (field, label, placeholder, step = '0.25', min, max) => (
-    <div className="field">
+    <div className="field" style={{ minWidth: 0 }}>
       <label htmlFor={`${idPrefix}-${field}`}>{label}</label>
       <input
         id={`${idPrefix}-${field}`}
@@ -15,14 +15,30 @@ export default function PrescriptionForm({ value, onChange, showLabel = true, id
         placeholder={placeholder}
         value={value?.[field] ?? ''}
         onChange={set(field)}
+        style={{ minWidth: 0 }}
       />
     </div>
   );
 
+  const eyeCard = (side, title) => {
+    const prefix = side === 'right' ? 'right' : 'left';
+    return (
+      <div className="card" style={{ padding: '.85rem', boxShadow: 'none', minWidth: 0, display: 'grid', gap: '.55rem' }}>
+        <div style={{ fontWeight: 650, marginBottom: '.1rem' }}>{title}</div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(150px, 1fr))', gap: '.55rem .75rem' }}>
+          {numberField(`${prefix}Sph`, 'Sphere', '-1.00', '0.25', '-20', '20')}
+          {numberField(`${prefix}Cyl`, 'Cylinder', '-0.50', '0.25', '-10', '10')}
+          {numberField(`${prefix}Axis`, 'Axis', '90', '1', '0', '180')}
+          {numberField(`${prefix}Add`, 'Add', '1.00', '0.25', '0', '5')}
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <div style={{ display: 'grid', gap: '.75rem' }}>
+    <div style={{ display: 'grid', gap: '.9rem' }}>
       {showLabel && (
-        <div className="field">
+        <div className="field" style={{ minWidth: 0 }}>
           <label htmlFor={`${idPrefix}-label`}>Name this prescription</label>
           <input
             id={`${idPrefix}-label`}
@@ -31,35 +47,20 @@ export default function PrescriptionForm({ value, onChange, showLabel = true, id
             maxLength={60}
             value={value?.label ?? ''}
             onChange={set('label')}
+            style={{ minWidth: 0 }}
           />
         </div>
       )}
 
-      <div className="form-grid cols-2">
-        <div className="card" style={{ padding: '.75rem', boxShadow: 'none' }}>
-          <div style={{ fontWeight: 650, marginBottom: '.5rem' }}>Right eye (OD)</div>
-          <div className="form-grid cols-2">
-            {numberField('rightSph', 'Sphere', '-1.00', '0.25', '-20', '20')}
-            {numberField('rightCyl', 'Cylinder', '-0.50', '0.25', '-10', '10')}
-            {numberField('rightAxis', 'Axis', '90', '1', '0', '180')}
-            {numberField('rightAdd', 'Add', '1.00', '0.25', '0', '5')}
-          </div>
-        </div>
-
-        <div className="card" style={{ padding: '.75rem', boxShadow: 'none' }}>
-          <div style={{ fontWeight: 650, marginBottom: '.5rem' }}>Left eye (OS)</div>
-          <div className="form-grid cols-2">
-            {numberField('leftSph', 'Sphere', '-1.00', '0.25', '-20', '20')}
-            {numberField('leftCyl', 'Cylinder', '-0.50', '0.25', '-10', '10')}
-            {numberField('leftAxis', 'Axis', '90', '1', '0', '180')}
-            {numberField('leftAdd', 'Add', '1.00', '0.25', '0', '5')}
-          </div>
-        </div>
+      {/* Right and left eye cards sit side by side on wide screens and stack on narrow screens. */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '.9rem' }}>
+        {eyeCard('right', 'Right eye (OD)')}
+        {eyeCard('left', 'Left eye (OS)')}
       </div>
 
-      <div className="form-grid cols-2">
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '.9rem' }}>
         {numberField('pd', 'Pupillary distance (PD), mm', '63', '0.5', '40', '90')}
-        <div className="field">
+        <div className="field" style={{ minWidth: 0, display: 'contents' }}>
           <label htmlFor={`${idPrefix}-notes`}>Notes (optional)</label>
           <input
             id={`${idPrefix}-notes`}
@@ -68,6 +69,7 @@ export default function PrescriptionForm({ value, onChange, showLabel = true, id
             placeholder="e.g. progressive lenses"
             value={value?.notes ?? ''}
             onChange={set('notes')}
+            style={{ minWidth: 0 }}
           />
         </div>
       </div>

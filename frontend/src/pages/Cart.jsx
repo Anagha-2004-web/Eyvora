@@ -53,6 +53,11 @@ export default function Cart() {
                   <div className="muted" style={{ fontSize: '.9rem' }}>
                     {item.priceAvailable ? formatCurrency(item.unitPrice) : 'Price not set'}
                   </div>
+                  {item.selectedSize && (
+                    <div className="pill" style={{ marginTop: '.25rem', fontSize: '.85rem' }}>
+                      Size: {item.selectedSize}
+                    </div>
+                  )}
                   {item.issue && <div className="pill warn" style={{ marginTop: '.25rem' }}>{item.issue}</div>}
                   <div style={{ marginTop: '.5rem', display: 'flex', gap: '.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
                     <div className="qty">

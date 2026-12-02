@@ -9,6 +9,9 @@ public record AddCartItemRequest(
 
         @NotNull(message = "Quantity is required")
         @Min(value = 1, message = "Quantity must be at least 1")
-        Integer quantity
+        Integer quantity,
+
+        @Size(max = 20, message = "Frame size is too long")
+        String selectedSize
 ) {
 }

@@ -7,6 +7,14 @@ import { useCart } from '../context/CartContext';
 import { formatCurrency } from '../utils/format';
 import { computeGlassesTransform } from '../utils/tryon';
 import tryonFramePids from '../data/tryonFrames.json';
+import {
+  recommendSize,
+  saveRecommendedSize,
+  loadRecommendedSize,
+  SIZE_CATEGORIES,
+  sizeLabel,
+  sizeMm,
+} from '../utils/sizeRecommendation';
 
 const WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
 const MODEL_URL =
@@ -213,6 +221,121 @@ export default function TryOn() {
   const [cartMessage, setCartMessage] = useState('');
   const [adding, setAdding] = useState(false);
 
+  // Automatic frame-size recommendation from the detected face (cheekbone
+  // width as a fraction of image width). Stored in localStorage so it can be
+  // reused on the product pages.
+  const [recommendedSize, setRecommendedSize] = useState(() => loadRecommendedSize()?.size || null);
+  const [recommendationConfidence, setRecommendationConfidence] = useState('none');
+
+  const recordRecommendation = (size, confidence) => {
+    setRecommendedSize(size);
+    setRecommendationConfidence(confidence);
+    if (size) {
+      saveRecommendedSize({
+        size,
+        confidence,
+        faceWidth: null,
+        imageWidth: null,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  };
+
+  // ------------------------------------------------------------------
+  // Optional realistic 3D try-on (Three.js). The frame is rendered as a
+  // textured plane in 3D space and oriented by real-time face landmarks +
+  // head pose, so it pivots with the head instead of staying a flat screen
+  // overlay. Falls back to the 2D canvas overlay if Three.js is unavailable.
+  // ------------------------------------------------------------------
+  const [threeDEnabled, setThreeDEnabled] = useState(false);
+  const [threeReady, setThreeReady] = useState(false);
+  const threeCanvasRef = useRef(null);
+  const threeRef = useRef(null);
+
+  useEffect(() => {
+    setThreeDEnabled(!!window.THREE);
+    const timer = setInterval(() => setThreeDEnabled(!!window.THREE), 800);
+    return () => clearInterval(timer);
+  }, []);
+
+  const initThree = (width, height) => {
+    const THREE = window.THREE;
+    if (!THREE || threeRef.current) return;
+    const canvas = threeCanvasRef.current;
+    if (!canvas) return;
+    try {
+      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: false });
+      renderer.setSize(width, height);
+      renderer.setClearColor(0x000000, 0);
+      const camera = new THREE.PerspectiveCamera(45, width / Math.max(height, 1), 0.1, 1200);
+      camera.position.set(0, 0, 700);
+      camera.lookAt(0, 0, 0);
+      const scene = new THREE.Scene();
+      const plane = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.97, side: THREE.DoubleSide }),
+      );
+      scene.add(plane);
+      threeRef.current = { THREE, renderer, camera, scene, plane };
+      setThreeReady(true);
+    } catch {
+      setThreeReady(false);
+    }
+  };
+
+  const loadFrameTexture = (url) => {
+    const r = threeRef.current;
+    if (!r || !url) return;
+    try {
+      new r.THREE.TextureLoader().load(url, (tex) => {
+        r.plane.material.map = tex;
+        r.plane.material.needsUpdate = true;
+        tex.encoding = r.THREE.sRGBEncoding;
+      });
+    } catch {
+      /* texture load failure: plane stays untextured */
+    }
+  };
+
+  const updateThreeFrame = (transform, matrix, width, height, source) => {
+    const r = threeRef.current;
+    if (!r || !transform || !source) return;
+    const { plane, camera, renderer, scene } = r;
+    const aspect = source.height && source.width ? source.height / source.width : 0.38;
+
+    // Place the plane at the detected face center (image px -> Three space).
+    plane.position.set(transform.centerX - width / 2, -(transform.centerY - height / 2), -420);
+
+    // Scale the plane to the detected face width so the frame keeps realistic
+    // proportions as the user moves closer or farther.
+    const fw = Math.max(transform.faceWidth || 0, 1);
+    plane.scale.set(fw * 0.9, fw * 0.9 * aspect, 1);
+
+    // Orient the plane using the face's 3D transformation matrix (head pose),
+    // so the frame pitches/yaws/rolls naturally with the head.
+    if (matrix) {
+      try {
+        const m = new r.THREE.Matrix4().fromArray(matrix);
+        const q = new r.THREE.Quaternion();
+        m.decompose(new r.THREE.Vector3(), q, new r.THREE.Vector3());
+        plane.quaternion.copy(q);
+      } catch {
+        /* keep previous orientation */
+      }
+    }
+
+    renderer.render(scene, camera);
+  };
+
+  const disposeThree = () => {
+    const r = threeRef.current;
+    if (r) {
+      try { r.renderer.dispose(); } catch {}
+      threeRef.current = null;
+    }
+    setThreeReady(false);
+  };
+
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const photoImgRef = useRef(null);
@@ -306,6 +429,9 @@ export default function TryOn() {
       setOverlaySource(source);
       setOverlayCut(true);
       setOverlayNotice('');
+      if (usable && threeDEnabled && threeReady) {
+        loadFrameTexture(`/frames/${pid}.png?v=2`);
+      }
     };
     image.onerror = () => {
       if (cancelled) return;
@@ -329,7 +455,7 @@ export default function TryOn() {
         runningMode: 'VIDEO',
         numFaces: 1,
         outputFaceBlendshapes: false,
-        outputFacialTransformationMatrixes: false,
+        outputFacialTransformationMatrixes: true,
       });
     }
 
@@ -386,6 +512,7 @@ export default function TryOn() {
         }
         landmarkerRef.current = null;
       }
+      disposeThree();
       if (photoUrl) URL.revokeObjectURL(photoUrl);
     },
     [] // eslint-disable-line react-hooks/exhaustive-deps
@@ -404,7 +531,7 @@ export default function TryOn() {
 
   const drawOverlay = (ctx, landmarks, width, height, { mirror = false, smooth = false } = {}) => {
     const transform = computeGlassesTransform(landmarks, width, height, { mirror });
-    if (!transform) return false;
+    if (!transform) return { drawn: false, transform: null };
 
     let { centerX, centerY, eyeSpan, faceWidth, angle } = transform;
 
@@ -458,7 +585,7 @@ export default function TryOn() {
       ctx.stroke();
     }
     ctx.restore();
-    return true;
+    return { drawn: true, transform: { centerX, centerY, eyeSpan, faceWidth, angle } };
   };
 
   const renderVideoFrame = () => {
@@ -476,6 +603,11 @@ export default function TryOn() {
           canvas.width = width;
           canvas.height = height;
           smoothRef.current = null;
+          if (threeDEnabled && !threeReady && window.THREE && threeCanvasRef.current) {
+            initThree(width, height);
+            threeCanvasRef.current.width = width;
+            threeCanvasRef.current.height = height;
+          }
         }
         const ctx = canvas.getContext('2d');
         ctx.clearRect(0, 0, width, height);
@@ -488,10 +620,27 @@ export default function TryOn() {
 
         try {
           ensureLandmarkerMode('VIDEO');
-          const result = landmarker.detectForVideo(video, performance.now());
-          const faces = result?.faceLandmarks || [];
+          const detection = landmarker.detectForVideo(video, performance.now());
+          const faces = detection?.faceLandmarks || [];
+          const faceMatrix = detection?.facialTransformationMatrices?.[0];
           if (faces.length > 0) {
-            const drawn = drawOverlay(ctx, faces[0], width, height, { mirror: true, smooth: true });
+            let drawn = false;
+            let transform = null;
+            if (!threeDEnabled) {
+              const result = drawOverlay(ctx, faces[0], width, height, { mirror: true, smooth: true });
+              drawn = result.drawn;
+              transform = result.transform;
+            } else {
+              transform = computeGlassesTransform(faces[0], width, height, { mirror: true, smooth: true });
+              drawn = !!transform;
+            }
+            if (transform && transform.faceWidth > 0) {
+              const size = recommendSize(transform.faceWidth, width);
+              recordRecommendation(size, 'high');
+            }
+            if (threeDEnabled && threeReady && transform) {
+              updateThreeFrame(transform, faceMatrix, width, height, overlaySource);
+            }
             setMessage(
               drawn
                 ? 'Face detected — tracking in real time.'
@@ -570,10 +719,27 @@ export default function TryOn() {
 
     try {
       ensureLandmarkerMode('IMAGE');
-      const result = landmarker.detect(image);
-      const faces = result?.faceLandmarks || [];
+      const detection = landmarker.detect(image);
+      const faces = detection?.faceLandmarks || [];
+      const faceMatrix = detection?.facialTransformationMatrices?.[0];
       if (faces.length > 0) {
-        drawOverlay(ctx, faces[0], width, height, { mirror: false, smooth: false });
+        let drawn = false;
+        let transform = null;
+        if (!threeDEnabled) {
+          const result = drawOverlay(ctx, faces[0], width, height, { mirror: false, smooth: false });
+          drawn = result.drawn;
+          transform = result.transform;
+        } else {
+          transform = computeGlassesTransform(faces[0], width, height, { mirror: false, smooth: false });
+          drawn = !!transform;
+        }
+        if (transform && transform.faceWidth > 0) {
+          const size = recommendSize(transform.faceWidth, width);
+          recordRecommendation(size, 'high');
+        }
+        if (threeDEnabled && threeReady && transform) {
+          updateThreeFrame(transform, faceMatrix, width, height, overlaySource);
+        }
         setMessage('Face detected on your photo.');
       } else {
         setMessage('No face detected in this photo. Try a front-facing photo with even lighting.');
@@ -638,6 +804,43 @@ export default function TryOn() {
         </div>
       )}
 
+      {recommendedSize && (
+        <div className="card" style={{ marginBottom: '1rem' }}>
+          <div className="card-body" style={{ display: 'flex', gap: '.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ fontWeight: 650 }}>Recommended frame size</div>
+            <span
+              className="pill"
+              style={{
+                background: '#eef8f6',
+                color: 'var(--primary)',
+                fontSize: '1.15rem',
+                padding: '.5rem 1.1rem',
+                fontWeight: 700,
+              }}
+            >
+              {recommendedSize} — {sizeLabel(recommendedSize)}
+            </span>
+            <span className="muted" style={{ fontSize: '.88rem' }}>{sizeMm(recommendedSize)}</span>
+            <span
+              className="muted"
+              style={{ fontSize: '.82rem', marginLeft: '.35rem' }}
+            >
+              {recommendationConfidence === 'high' ? 'Measured from your face' : 'Estimate'}
+            </span>
+            <button
+              className="btn btn-outline btn-sm"
+              onClick={() => navigate(`/products?frameSize=${recommendedSize}`)}
+            >
+              Browse {sizeLabel(recommendedSize)} frames
+            </button>
+            <div className="form-hint" style={{ marginTop: '.35rem', flexBasis: '100%' }}>
+              Approximate fit suggestion only — actual comfort may vary. You can confirm or change
+              the size on the product page before adding to cart.
+            </div>
+          </div>
+        </div>
+      )}
+
       {error && (
         <div className="alert error" style={{ marginBottom: '1rem' }}>
           {error}
@@ -658,7 +861,28 @@ export default function TryOn() {
               }}
             >
               <video ref={videoRef} playsInline muted style={{ display: 'none' }} />
-              <canvas ref={canvasRef} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+              {threeDEnabled && threeReady && (
+                <canvas
+                  ref={threeCanvasRef}
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    width: '100%',
+                    height: '100%',
+                    transform: 'scaleX(-1)',
+                    pointerEvents: 'none',
+                  }}
+                />
+              )}
+              <canvas
+                ref={canvasRef}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'contain',
+                  display: threeDEnabled && threeReady ? 'none' : 'block',
+                }}
+              />
               {mode === 'photo' && photoUrl && (
                 <img
                   ref={photoImgRef}
@@ -745,6 +969,14 @@ export default function TryOn() {
               </button>
               <button className="btn btn-secondary" onClick={stopWebcam} disabled={!streamRef.current}>
                 Stop camera
+              </button>
+              <button
+                className={`btn btn-outline ${threeDEnabled ? 'btn-primary' : ''}`}
+                onClick={() => setThreeDEnabled((p) => !p && !!window.THREE)}
+                disabled={!window.THREE}
+                title={!window.THREE ? '3D try-on library not loaded' : 'Toggle realistic 3D frame rendering'}
+              >
+                {threeDEnabled ? '3D: On' : '3D: Off'}
               </button>
               <label className="btn btn-outline" style={{ cursor: 'pointer' }}>
                 Upload photo

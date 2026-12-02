@@ -17,6 +17,7 @@ public record ProductSummaryResponse(
         boolean priceAvailable,
         boolean inStock,
         String frameShape,
-        String frameColor
+        String frameColor,
+        String frameSize
 ) {
 }

@@ -1,10 +1,15 @@
 import { Link } from 'react-router-dom';
 import { formatCurrency } from '../utils/format';
+import { loadRecommendedSize, sizeLabel } from '../utils/sizeRecommendation';
 
 export default function ProductCard({ product }) {
   const priceAvailable = product.priceAvailable || Number(product.price) > 0;
   const inStock = product.inStock || Number(product.stock) > 0;
   const purchasable = product.purchasable;
+
+  const recommended = loadRecommendedSize();
+  const isRecommendedSize =
+    recommended?.size && product.frameSize && product.frameSize.toLowerCase() === recommended.size.toLowerCase();
 
   return (
     <div className="card product-card">
@@ -24,6 +29,11 @@ export default function ProductCard({ product }) {
           {!inStock && priceAvailable && <span className="pill danger">Out of stock</span>}
           {purchasable && <span className="pill success">Available</span>}
           {product.featured && <span className="pill">Featured</span>}
+          {isRecommendedSize && (
+            <span className="pill" style={{ background: '#eef8f6', color: 'var(--primary)', fontSize: '.72rem' }}>
+              Recommended size
+            </span>
+          )}
         </div>
         <div style={{ marginTop: 'auto', paddingTop: '.5rem', display: 'flex', gap: '.5rem' }}>
           <Link to={`/products/${product.pid}`} className="btn btn-secondary btn-sm" style={{ flex: 1 }}>View</Link>

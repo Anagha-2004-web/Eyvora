@@ -31,13 +31,13 @@ export function CartProvider({ children }) {
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  const addItem = async (productId, quantity = 1) => {
-    await api.post('/api/cart/items', { productId, quantity });
+  const addItem = async (productId, quantity = 1, selectedSize) => {
+    await api.post('/api/cart/items', { productId, quantity, selectedSize });
     return refresh();
   };
 
-  const updateItem = async (cartId, quantity) => {
-    await api.put(`/api/cart/items/${cartId}`, { quantity });
+  const updateItem = async (cartId, quantity, selectedSize) => {
+    await api.put(`/api/cart/items/${cartId}`, { quantity, selectedSize });
     return refresh();
   };
 

@@ -251,6 +251,7 @@ public class OrderService {
             item.setOrder(order);
             item.setProductPid(line.productId());
             item.setQuantity(line.quantity());
+            item.setSelectedSize(line.selectedSize());
             item.setPricePerUnit(Money.amount(line.unitPrice()));
             item.setTotalPrice(Money.amount(line.lineTotal()));
             order.getItems().add(item);
@@ -450,7 +451,8 @@ public class OrderService {
                         image,
                         item.getQuantity(),
                         Money.amount(item.getPricePerUnit()),
-                        Money.amount(item.getTotalPrice())
+                        Money.amount(item.getTotalPrice()),
+                        item.getSelectedSize()
                 ));
             }
         }

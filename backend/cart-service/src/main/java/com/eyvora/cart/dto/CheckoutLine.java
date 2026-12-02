@@ -9,6 +9,7 @@ public record CheckoutLine(
         String imageUrl,
         BigDecimal unitPrice,
         Integer quantity,
-        BigDecimal lineTotal
+        BigDecimal lineTotal,
+        String selectedSize
 ) {
 }

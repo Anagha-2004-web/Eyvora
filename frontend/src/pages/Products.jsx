@@ -16,6 +16,7 @@ export default function Products() {
   const sort = params.get('sort') || 'latest';
   const inStock = params.get('inStock') || '';
   const featured = params.get('featured') || '';
+  const frameSize = params.get('frameSize') || '';
   const page = Number(params.get('page') || 0);
 
   useEffect(() => {
@@ -33,6 +34,7 @@ export default function Products() {
         if (sort) query.set('sort', sort);
         if (inStock) query.set('inStock', inStock);
         if (featured) query.set('featured', featured);
+        if (frameSize) query.set('frameSize', frameSize);
         query.set('page', String(page));
         query.set('size', '12');
         const { data } = await api.get(`/api/products?${query.toString()}`);
@@ -48,7 +50,7 @@ export default function Products() {
     }
     load();
     return () => { mounted = false; };
-  }, [q, categoryId, sort, inStock, featured, page]);
+  }, [q, categoryId, sort, inStock, featured, frameSize, page]);
 
   const update = (key, value) => {
     const next = new URLSearchParams(params);
@@ -66,6 +68,13 @@ export default function Products() {
         </div>
         <div className="muted">{pageInfo.totalElements} items</div>
       </div>
+
+      {frameSize && (
+        <div className="muted" style={{ marginBottom: '.75rem' }}>
+          Showing frames matching size <strong>{frameSize}</strong>. Sizes are approximate — use virtual try-on for a
+          face-based recommendation.
+        </div>
+      )}
 
       <div className="toolbar card" style={{ padding: '.75rem' }}>
         <input className="input" placeholder="Search products..." value={q}
@@ -88,6 +97,14 @@ export default function Products() {
         <select value={featured} onChange={(e) => update('featured', e.target.value)}>
           <option value="">All</option>
           <option value="true">Featured only</option>
+        </select>
+        <select value={frameSize} onChange={(e) => update('frameSize', e.target.value)}>
+          <option value="">Any size</option>
+          <option value="XS">XS (Extra Small)</option>
+          <option value="S">S (Small)</option>
+          <option value="M">M (Medium)</option>
+          <option value="L">L (Large)</option>
+          <option value="XL">XL (Extra Large)</option>
         </select>
       </div>
 

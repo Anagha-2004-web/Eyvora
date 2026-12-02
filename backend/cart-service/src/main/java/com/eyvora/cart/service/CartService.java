@@ -54,7 +54,7 @@ public class CartService {
             if (snapshot == null) {
                 responses.add(new CartItemResponse(item.getCartId(), item.getProductPid(), "Unavailable product", null,
                         Money.amount(BigDecimal.ZERO), item.getQuantity(), Money.amount(BigDecimal.ZERO), 0, false, false, false, false,
-                        "This product is no longer available."));
+                        "This product is no longer available.", null));
                 checkoutReady = false;
                 checkoutMessage = "Some items in your cart are unavailable. Please review your cart.";
                 continue;
@@ -113,8 +113,12 @@ public class CartService {
             item.setUid(uid);
             item.setProductPid(snapshot.pid());
             item.setQuantity(quantity);
+            item.setSelectedSize(request.selectedSize());
         } else {
             item.setQuantity(Math.min(item.getQuantity() + quantity, MAX_QTY_PER_ITEM));
+            if (request.selectedSize() != null && !request.selectedSize().isBlank()) {
+                item.setSelectedSize(request.selectedSize().trim());
+            }
         }
         CartItem saved = cartItems.save(item);
         return toItemResponse(saved, snapshot);
@@ -126,6 +130,9 @@ public class CartService {
         CartItem item = cartItems.findByCartIdAndUid(cartId, uid)
                 .orElseThrow(() -> ApiException.notFound("Cart item not found."));
         item.setQuantity(Math.min(request.quantity(), MAX_QTY_PER_ITEM));
+        if (request.selectedSize() != null && !request.selectedSize().isBlank()) {
+            item.setSelectedSize(request.selectedSize().trim());
+        }
         CartItem saved = cartItems.save(item);
         ProductSnapshot snapshot = products.require(saved.getProductPid());
         return toItemResponse(saved, snapshot);
@@ -180,7 +187,8 @@ public class CartService {
                     snapshot.imageUrl(),
                     unitPrice,
                     item.getQuantity(),
-                    lineTotal
+                    lineTotal,
+                    item.getSelectedSize()
             ));
             subtotal = subtotal.add(lineTotal);
             totalQty += item.getQuantity();
@@ -208,7 +216,8 @@ public class CartService {
                 purchasable,
                 priceAvailable,
                 inStock,
-                issue
+                issue,
+                item.getSelectedSize()
         );
     }
 

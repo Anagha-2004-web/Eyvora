@@ -284,6 +284,7 @@ export default function Checkout() {
             {items.map((i) => (
               <div key={i.cartId} className="summary-row" style={{ fontSize: '.95rem' }}>
                 <span className="muted">{i.name} × {i.quantity}</span>
+                {i.selectedSize && <span className="muted" style={{ fontSize: '.8rem', marginLeft: '.35rem' }}>Size: {i.selectedSize}</span>}
                 <span>{formatCurrency(i.lineTotal)}</span>
               </div>
             ))}

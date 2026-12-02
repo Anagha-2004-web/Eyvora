@@ -98,10 +98,10 @@ public class EmailTemplateBuilder {
                         .append(";font-size:14px;color:").append(INK).append(";text-align:center;\">")
                         .append(qty).append("</td>")
                         .append("<td style=\"padding:12px 0;border-bottom:1px solid ").append(BORDER)
-                        .append(";font-size:14px;color:").append(INK).append(";text-align:right;white-space:nowrap;\">")
+                        .append(";font-size:14px;color:").append(INK).append(";text-align:right;\">")
                         .append(money(item.unitPrice())).append("</td>")
-                        .append("<td style=\"padding:12px 0 12px 12px;border-bottom:1px solid ").append(BORDER)
-                        .append(";font-size:14px;font-weight:600;color:").append(INK).append(";text-align:right;white-space:nowrap;\">")
+                        .append("<td class=\"email-nowrap\" style=\"padding:12px 0 12px 12px;border-bottom:1px solid ").append(BORDER)
+                        .append(";font-size:14px;font-weight:600;color:").append(INK).append(";text-align:right;\">")
                         .append(money(item.lineTotal())).append("</td>")
                         .append("</tr>");
             }
@@ -152,7 +152,7 @@ public class EmailTemplateBuilder {
     }
 
     private String button(String label, String href) {
-        return "<div style=\"text-align:center;margin:8px 0 0;\">"
+        return "<div class=\"email-btn email-stack\" style=\"text-align:center;margin:8px 0 0;\">"
                 + "<a href=\"" + escape(href) + "\" style=\"display:inline-block;padding:12px 26px;border-radius:8px;"
                 + "background:" + TEAL + ";color:#ffffff;font-size:15px;font-weight:600;text-decoration:none;\">"
                 + escape(label) + "</a></div>";
@@ -160,23 +160,43 @@ public class EmailTemplateBuilder {
 
     /** Shared responsive shell: header wordmark, white card, muted footer. */
     private String layout(String documentTitle, String preheader, String content) {
+        String mobileCss = ""
+                + "<style>"
+                + "/* Mobile: stack everything full-width, no fixed widths, wrap text */"
+                + "@media (max-width: 600px) {"
+                + "  .email-wrap { width: 100% !important; }"
+                + "  .email-wrap table[width=\"600\"], .email-wrap table[style*=\"600px\"] { width: 100% !important; }"
+                + "  .email-card { border-radius: 0 !important; }"
+                + "  .email-card > tr > td { padding: 20px 16px !important; }"
+                + "  .email-header { background: #0f766e !important; border-radius: 0 !important; }"
+                + "  .email-header > td { padding: 20px 16px !important; }"
+                + "  .email-body { padding: 20px 16px 24px !important; }"
+                + "  .email-footer { padding: 16px 16px 20px !important; }"
+                + "  .email-btn a { display: block !important; width: 100% !important; text-align: center !important; }"
+                + "  .email-nowrap { white-space: normal !important; }"
+                + "  .email-stack { display: block !important; width: 100% !important; }"
+                + "  .email-hide { display: none !important; }"
+                + "}"
+                + "</style>";
         return "<!DOCTYPE html>"
                 + "<html lang=\"en\" xmlns=\"http://www.w3.org/1999/xhtml\"><head>"
                 + "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<meta name=\"x-apple-disable-message-reformatting\">"
-                + "<title>" + escape(documentTitle) + "</title></head>"
+                + "<title>" + escape(documentTitle) + "</title>"
+                + mobileCss
+                + "</head>"
                 + "<body style=\"margin:0;padding:0;background:#eef2f5;\">"
                 + "<div style=\"display:none;max-height:0;overflow:hidden;opacity:0;\">" + escape(preheader) + "</div>"
-                + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#eef2f5;padding:28px 12px;\">"
+                + "<table role=\"presentation\" class=\"email-wrap\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#eef2f5;padding:28px 12px;\">"
                 + "<tr><td align=\"center\">"
-                + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" "
+                + "<table role=\"presentation\" class=\"email-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" "
                 + "style=\"max-width:600px;width:100%;background:#ffffff;border-radius:14px;overflow:hidden;"
                 + "box-shadow:0 6px 24px rgba(15,23,42,.08);\">"
-                + "<tr><td style=\"background:" + TEAL + ";padding:22px 28px;text-align:center;\">"
+                + "<tr><td class=\"email-header\" style=\"background:" + TEAL + ";padding:22px 28px;text-align:center;\">"
                 + "<span style=\"font-size:24px;letter-spacing:.22em;font-weight:700;color:#ffffff;\">" + BRAND + "</span>"
                 + "</td></tr>"
-                + "<tr><td style=\"padding:30px 28px 34px;\">" + content + "</td></tr>"
-                + "<tr><td style=\"padding:18px 28px 24px;text-align:center;border-top:1px solid " + BORDER + ";\">"
+                + "<tr><td class=\"email-body\" style=\"padding:30px 28px 34px;\">" + content + "</td></tr>"
+                + "<tr><td class=\"email-footer\" style=\"padding:18px 28px 24px;text-align:center;border-top:1px solid " + BORDER + ";\">"
                 + "<p style=\"margin:0 0 4px;font-size:12px;color:" + MUTED + ";\">Eyvora \u2014 eyewear that fits your style.</p>"
                 + "<p style=\"margin:0;font-size:11px;color:#9ca3af;\">This is an automated email. Please do not reply.</p>"
                 + "</td></tr></table></td></tr></table></body></html>";

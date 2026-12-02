@@ -82,7 +82,7 @@ export default function Orders() {
           <div className="section" style={{ marginTop: '1rem' }}>
             <h3 style={{ marginBottom: '.5rem' }}>Items</h3>
             <div className="table-wrap"><table>
-              <thead><tr><th>Product</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
+              <thead><tr><th>Product</th><th>Size</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
               <tbody>
                 {(selected.items || []).map((it) => (
                   <tr key={it.itemId || it.productId}>
@@ -92,6 +92,7 @@ export default function Orders() {
                         <span>{it.productName}</span>
                       </div>
                     </td>
+                    <td><span className="muted">{it.selectedSize || '—'}</span></td>
                     <td>{it.quantity}</td>
                     <td>{formatCurrency(it.pricePerUnit)}</td>
                     <td>{formatCurrency(it.totalPrice)}</td>

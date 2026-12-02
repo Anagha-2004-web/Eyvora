@@ -4,6 +4,7 @@ import api, { getErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { formatCurrency } from '../utils/format';
+import { loadRecommendedSize, sizeLabel } from '../utils/sizeRecommendation';
 
 export default function ProductDetails() {
   const { pid } = useParams();
@@ -16,6 +17,35 @@ export default function ProductDetails() {
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [adding, setAdding] = useState(false);
+
+  // Frame-size selection. spec.frameSize may hold a single size ("Medium") or
+  // several comma-separated options ("52, 54, 56"). The automatically
+  // recommended size (from virtual try-on) is pre-selected and highlighted.
+  const specSizes = product
+    ? (product.spec?.frameSize || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const [selectedSize, setSelectedSize] = useState('');
+  const [sizeError, setSizeError] = useState('');
+
+  useEffect(() => {
+    if (!specSizes.length) {
+      setSelectedSize('');
+      return;
+    }
+    if (specSizes.length === 1) {
+      setSelectedSize(specSizes[0]);
+      return;
+    }
+    const recommended = loadRecommendedSize();
+    if (recommended?.size && specSizes.includes(recommended.size)) {
+      setSelectedSize(recommended.size);
+    } else {
+      setSelectedSize(specSizes[0]);
+    }
+  }, [specSizes]);
 
   useEffect(() => {
     let mounted = true;
@@ -41,7 +71,7 @@ export default function ProductDetails() {
     if (!isAuthenticated) return navigate('/login', { state: { from: { pathname: `/products/${pid}` } } });
     setAdding(true); setMsg('');
     try {
-      await addItem(product.pid, 1);
+      await addItem(product.pid, 1, selectedSize || undefined);
       setMsg('Added to cart.');
     } catch (e) {
       setMsg(getErrorMessage(e, 'Could not add to cart.'));
@@ -93,6 +123,46 @@ export default function ProductDetails() {
             </div>
           </div>
 
+          {specSizes.length > 0 && (
+            <div className="field">
+              <label>
+                Frame size{specSizes.length === 1 ? '' : ' *'}
+                {specSizes.length === 1 && <span className="muted" style={{ fontWeight: 'normal', marginLeft: '.35rem' }}>(available)</span>}
+              </label>
+              <div style={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap', marginTop: '.35rem' }}>
+                {specSizes.map((s) => {
+                  const recommended = loadRecommendedSize();
+                  return (
+                    <label
+                      key={s}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '.35rem',
+                        cursor: 'pointer',
+                        fontWeight: recommended?.size === s ? 700 : 500,
+                        color: recommended?.size === s ? 'var(--primary)' : 'inherit',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="frameSize"
+                        checked={selectedSize === s}
+                        onChange={() => setSelectedSize(s)}
+                      />
+                      {s}
+                      {recommended?.size === s && (
+                        <span className="pill" style={{ fontSize: '.7rem', marginLeft: '.2rem', background: '#eef8f6', color: 'var(--primary)' }}>
+                          Recommended
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <p style={{ margin: 0, color: product.description ? 'var(--text)' : 'var(--muted)' }}>
             {product.description || 'Product description will be added soon. You can still view images and try this frame virtually.'}
           </p>
@@ -115,6 +185,7 @@ export default function ProductDetails() {
           )}
 
           {msg && <div className={`alert ${msg.includes('Added') ? 'success' : 'error'}`}>{msg}</div>}
+          {sizeError && <div className="alert error">{sizeError}</div>}
 
           <div style={{ display: 'flex', gap: '.75rem', flexWrap: 'wrap' }}>
             <button className="btn btn-primary" onClick={handleAddToCart} disabled={adding || !product.active}>

@@ -15,6 +15,7 @@ public record CartItemResponse(
         boolean purchasable,
         boolean priceAvailable,
         boolean inStock,
-        String issue
+        String issue,
+        String selectedSize
 ) {
 }

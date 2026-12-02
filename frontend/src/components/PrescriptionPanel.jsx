@@ -128,7 +128,7 @@ export default function PrescriptionPanel() {
   return (
     <div className="card">
       <div className="card-body">
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'grid', gap: '.6rem .9rem', alignItems: 'start', gridTemplateColumns: '1fr auto' }}>
           <div>
             <h3 style={{ marginTop: 0, marginBottom: '.25rem' }}>Lens prescription (power)</h3>
             <p className="muted" style={{ margin: 0, fontSize: '.9rem' }}>

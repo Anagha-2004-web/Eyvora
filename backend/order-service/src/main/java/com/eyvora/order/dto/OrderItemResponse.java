@@ -9,6 +9,7 @@ public record OrderItemResponse(
         String imageUrl,
         Integer quantity,
         BigDecimal pricePerUnit,
-        BigDecimal totalPrice
+        BigDecimal totalPrice,
+        String selectedSize
 ) {
 }

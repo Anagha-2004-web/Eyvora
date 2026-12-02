@@ -50,6 +50,7 @@ public class ProductService {
             Boolean featured,
             String gender,
             String shape,
+            String size,
             Boolean activeOnly,
             int page,
             int size,
@@ -65,7 +66,8 @@ public class ProductService {
                 .and(ProductSpecifications.inStock(inStock))
                 .and(ProductSpecifications.featured(featured))
                 .and(ProductSpecifications.gender(gender))
-                .and(ProductSpecifications.shape(shape));
+                .and(ProductSpecifications.shape(shape))
+                .and(ProductSpecifications.size(size));
 
         Page<Product> result = products.findAll(spec, PageRequest.of(Math.max(page, 0), safeSize, sortBy));
         return PageResponse.from(result.map(this::toSummary));
@@ -243,7 +245,8 @@ public class ProductService {
                 priceAvailable,
                 inStock,
                 spec == null ? null : spec.getFrameShape(),
-                spec == null ? null : spec.getFrameColor()
+                spec == null ? null : spec.getFrameColor(),
+                spec == null ? null : spec.getFrameSize()
         );
     }
 
