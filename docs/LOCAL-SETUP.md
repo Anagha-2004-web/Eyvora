@@ -24,6 +24,21 @@ cd C:\Users\HP\Desktop\project
 
 > Using **cmd.exe**? The `.cmd` wrappers work there too (`db\run-migrations.cmd`, `backend\run-local.cmd`). PowerShell-only commands like `Copy-Item`, `Invoke-RestMethod`, and `Get-ChildItem` won't work in cmd — type `powershell` first for those.
 
+### 1.0 If the MySQL84 service refuses to start
+
+`Start-Service MySQL84` and `sc start MySQL84` need Administrator rights — the service runs as `NT AUTHORITY\NetworkService`, so its data directory is not writable by your account. Eyvora ships an equivalent **per-user MySQL instance** that uses the same binaries, port (3306) and credentials, so nothing else changes:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File backend\run-mysql-local.ps1 -Init   # once: empty instance
+powershell -ExecutionPolicy Bypass -File backend\load-demo-db.ps1            # once: 100-product catalogue
+```
+
+After that, `backend\run-local.ps1` starts MySQL automatically whenever nothing is listening on port 3306.
+
+- Data directory: `%LOCALAPPDATA%\Eyvora\mysql-local\data`
+- Log: `%LOCALAPPDATA%\Eyvora\mysql-local\mysqld.log`
+- `-Status` shows whether it is running; `-Stop` shuts it down; `-Port` picks another port.
+
 ---
 
 ## 1. Database: backup + migrations
