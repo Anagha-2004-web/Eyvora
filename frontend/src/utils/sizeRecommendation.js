@@ -49,6 +49,30 @@ export function sizeLabel(size) {
   return SIZE_LABELS[size] || size;
 }
 
+/**
+ * Normalise a product's `spec.frameSize` into a list of selectable sizes.
+ *
+ * A frame may advertise several comma-separated sizes ("M, L, XL"). When a
+ * product has no size configuration, fall back to the standard XS–XL ladder so
+ * the fit picker is always usable and the try-on recommendation always has a
+ * matching option. Callers get a fresh array so they can sort/copy freely.
+ */
+export function parseFrameSizes(frameSize) {
+  const parsed = String(frameSize || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parsed.length ? parsed : [...SIZE_CATEGORIES];
+}
+
+/** True when the product explicitly lists one or more sizes. */
+export function hasConfiguredSizes(frameSize) {
+  return String(frameSize || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean).length > 0;
+}
+
 export function sizeMm(size) {
   return SIZE_MM[size] || '';
 }

@@ -162,7 +162,12 @@ export default function Checkout() {
 
   return (
     <div>
-      <div className="page-header"><h1>Checkout</h1></div>
+      <div className="page-header">
+        <div>
+          <span className="eyebrow">Almost there</span>
+          <h1 style={{ marginTop: '.6rem' }}>Checkout</h1>
+        </div>
+      </div>
       {error && <div className="alert error" style={{ marginBottom: '1rem' }}>{error}</div>}
       <form onSubmit={submit} className="split">
         <div className="card"><div className="card-body form-grid">
@@ -280,11 +285,15 @@ export default function Checkout() {
 
         <div className="card sticky"><div className="card-body summary">
           <h3 style={{ margin: 0 }}>Your order</h3>
-          <div style={{ maxHeight: 260, overflow: 'auto', display: 'grid', gap: '.5rem' }}>
+          <div className="summary-items">
             {items.map((i) => (
               <div key={i.cartId} className="summary-row" style={{ fontSize: '.95rem' }}>
-                <span className="muted">{i.name} × {i.quantity}</span>
-                {i.selectedSize && <span className="muted" style={{ fontSize: '.8rem', marginLeft: '.35rem' }}>Size: {i.selectedSize}</span>}
+                <span>
+                  <span className="muted">{i.name} × {i.quantity}</span>
+                  {i.selectedSize && (
+                    <span className="muted" style={{ display: 'block', fontSize: '.76rem' }}>Size {i.selectedSize}</span>
+                  )}
+                </span>
                 <span>{formatCurrency(i.lineTotal)}</span>
               </div>
             ))}

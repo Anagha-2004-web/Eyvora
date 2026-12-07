@@ -2,6 +2,37 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/client';
 import ProductCard from '../components/ProductCard';
+import { formatCurrency } from '../utils/format';
+import { loadRecommendedSize } from '../utils/sizeRecommendation';
+
+const CATEGORY_STYLES = ['cat-a', 'cat-b', 'cat-c', 'cat-d'];
+
+function SparkIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8" strokeLinecap="round" />
+      <circle cx="12" cy="12" r="3.2" />
+    </svg>
+  );
+}
+
+function RulerIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <rect x="3" y="8" width="18" height="8" rx="2" />
+      <path d="M7 8v3M11 8v4M15 8v3M19 8v4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function ShieldIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <path d="M12 3l7 3v5c0 4.4-2.9 8.2-7 10-4.1-1.8-7-5.6-7-10V6l7-3z" strokeLinejoin="round" />
+      <path d="M9 12l2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 export default function Home() {
   const [featured, setFeatured] = useState([]);
@@ -29,38 +60,89 @@ export default function Home() {
     return () => { mounted = false; };
   }, []);
 
+  const recommended = loadRecommendedSize();
+  const heroProduct = featured[0] || null;
+  const editorialProduct = featured[1] || featured[0] || null;
+
   return (
     <div>
       <section className="hero">
-        <div>
-          <div className="pill" style={{ marginBottom: '.75rem' }}>New: Real-time Virtual Try-On</div>
-          <h1>Eyewear that fits your style — and your face.</h1>
-          <p>Explore Eyvora’s curated collection of eyeglasses, sunglasses, and frames. Try them on live with your camera, then checkout securely.</p>
+        <div className="hero-copy">
+          <span className="eyebrow">Real-time virtual try-on</span>
+          <h1>Eyewear that fits your <em>style</em> — and your face.</h1>
+          <p>
+            A curated collection of eyeglasses, sunglasses and frames. Try any pair on
+            live with your camera, get a size recommendation from your face, and check
+            out securely in minutes.
+          </p>
           <div className="hero-actions">
-            <Link to="/products" className="btn btn-primary">Shop collection</Link>
-            <Link to="/try-on" className="btn btn-secondary">Try on virtually</Link>
+            <Link to="/products" className="btn btn-primary btn-lg">Shop the collection <span aria-hidden="true">→</span></Link>
+            <Link to="/try-on" className="btn btn-ghost btn-lg">Try on virtually</Link>
+          </div>
+          <div className="hero-stats">
+            <div><strong>100+</strong><span>Curated frames</span></div>
+            <div><strong>XS–XL</strong><span>Fit for every face</span></div>
+            <div><strong>2 min</strong><span>To find your fit</span></div>
           </div>
         </div>
-        <div className="hero-panel">
-          {featured[0]?.imageUrl ? (
-            <img src={featured[0].imageUrl} alt={featured[0].name} />
-          ) : (
-            <div style={{ textAlign: 'center', color: 'var(--muted)' }}>
-              <div style={{ fontSize: '3rem', marginBottom: '.5rem' }}>👓</div>
-              <div>Find your perfect pair</div>
+
+        <div className="hero-visual">
+          <div className="hero-glow" aria-hidden="true" />
+          <div className="hero-frame-card">
+            <div className="hero-frame-top">
+              <span className="pill accent">Featured frame</span>
+              <span className="muted">{heroProduct ? `EV-${String(heroProduct.pid).padStart(3, '0')}` : 'New season'}</span>
             </div>
-          )}
+            <div className="hero-frame-media">
+              <img
+                src={heroProduct?.imageUrl || '/placeholder.svg'}
+                alt={heroProduct?.name || 'Eyvora eyewear'}
+              />
+            </div>
+            <div className="hero-frame-meta">
+              <div>
+                <div className="product-name">{heroProduct?.name || 'The Eyvora collection'}</div>
+                <div className="product-meta">{heroProduct?.categoryName || 'Eyewear'}</div>
+              </div>
+              {heroProduct?.priceAvailable || Number(heroProduct?.price) > 0 ? (
+                <span className="price">{formatCurrency(heroProduct.price)}</span>
+              ) : (
+                <Link to="/products" className="btn btn-outline btn-sm">Browse</Link>
+              )}
+            </div>
+          </div>
+          <div className="hero-chip hero-chip-a">
+            <span className="dot" /> Face-tracked try-on
+          </div>
+          <div className="hero-chip hero-chip-b">
+            <span className="dot accent" />
+            {recommended?.size ? `Recommended size: ${recommended.size}` : 'Personal fit guide'}
+          </div>
         </div>
       </section>
 
       {categories.length > 0 && (
         <section className="section">
-          <div className="page-header"><h1 style={{ fontSize: '1.4rem' }}>Shop by category</h1></div>
-          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))' }}>
-            {categories.map((c) => (
-              <Link key={c.catId} to={`/products?categoryId=${c.catId}`} className="card" style={{ padding: '1rem' }}>
-                <div style={{ fontWeight: 650 }}>{c.name}</div>
-                <div className="muted" style={{ fontSize: '.9rem', marginTop: '.25rem' }}>{c.description || 'Explore styles'}</div>
+          <div className="section-head">
+            <div>
+              <span className="eyebrow">Browse</span>
+              <h2 className="section-title" style={{ marginTop: '.6rem' }}>Shop by category</h2>
+            </div>
+            <Link to="/products" className="btn btn-outline btn-sm">View all frames</Link>
+          </div>
+          <div className="category-grid">
+            {categories.map((c, i) => (
+              <Link
+                key={c.catId}
+                to={`/products?categoryId=${c.catId}`}
+                className={`category-tile ${CATEGORY_STYLES[i % CATEGORY_STYLES.length]}`}
+              >
+                <span className="category-index" aria-hidden="true">0{i + 1}</span>
+                <div>
+                  <h3>{c.name}</h3>
+                  <p>{c.description || 'Explore styles from the Eyvora collection.'}</p>
+                </div>
+                <span className="category-arrow">Explore <span aria-hidden="true">→</span></span>
               </Link>
             ))}
           </div>
@@ -68,10 +150,15 @@ export default function Home() {
       )}
 
       <section className="section">
-        <div className="page-header">
+        <div className="section-head">
           <div>
-            <h1 style={{ fontSize: '1.4rem' }}>{featured.length ? 'Featured picks' : 'Explore products'}</h1>
-            <p className="muted" style={{ margin: '.25rem 0 0' }}>Handpicked styles from our catalog.</p>
+            <span className="eyebrow">Handpicked</span>
+            <h2 className="section-title" style={{ marginTop: '.6rem' }}>
+              {featured.length ? 'Featured picks' : 'Explore the collection'}
+            </h2>
+            <p className="muted" style={{ marginTop: '.4rem' }}>
+              Standout shapes and finishes, chosen for the season.
+            </p>
           </div>
           <Link to="/products" className="btn btn-outline btn-sm">View all</Link>
         </div>
@@ -82,20 +169,71 @@ export default function Home() {
         ) : (
           <div className="card"><div className="card-body empty">
             <p>Browse our full catalog to discover eyewear styles.</p>
-            <Link to="/products" className="btn btn-primary" style={{ marginTop: '.5rem' }}>Browse products</Link>
+            <Link to="/products" className="btn btn-primary" style={{ marginTop: '.75rem' }}>Browse products</Link>
           </div></div>
         )}
       </section>
 
-      <section className="section grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-        {[{ t: 'Virtual Try-On', d: 'Use your camera to see frames on your face in real time.' },
-          { t: 'Authentic catalog', d: 'Real product images and details from the Eyvora collection.' },
-          { t: 'Secure checkout', d: 'Pay via Razorpay or choose Cash on Delivery.' }].map((f) => (
-          <div key={f.t} className="card"><div className="card-body">
-            <h3 style={{ margin: '0 0 .35rem' }}>{f.t}</h3>
-            <p className="muted" style={{ margin: 0 }}>{f.d}</p>
-          </div></div>
-        ))}
+      <section className="editorial">
+        <div className="editorial-media">
+          <img
+            src={editorialProduct?.imageUrl || '/placeholder.svg'}
+            alt={editorialProduct?.name || 'Eyvora frames'}
+          />
+        </div>
+        <div className="editorial-copy">
+          <span className="eyebrow">The Eyvora fit</span>
+          <h2>Frames that follow your face, not the other way around.</h2>
+          <p>
+            Our virtual try-on tracks your features in real time and suggests a frame
+            size from your face width. Start with the recommended fit, then adjust it
+            whenever you like — at the product page or in your cart.
+          </p>
+          <ul className="check-list">
+            <li>Real-time landmark tracking with your camera or a photo</li>
+            <li>A size recommendation from XS to XL, auto-applied at checkout</li>
+            <li>Change the size at any point before you place the order</li>
+          </ul>
+          <Link to="/try-on" className="btn btn-primary">Start virtual try-on</Link>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="feature-strip">
+          <div className="feature-item">
+            <div className="feature-icon"><SparkIcon /></div>
+            <div>
+              <h3>Try before you decide</h3>
+              <p>See frames on your face live, with real-time tracking and a 3D preview.</p>
+            </div>
+          </div>
+          <div className="feature-item">
+            <div className="feature-icon"><RulerIcon /></div>
+            <div>
+              <h3>A fit built around you</h3>
+              <p>Automatic XS–XL sizing from your face, always adjustable before checkout.</p>
+            </div>
+          </div>
+          <div className="feature-item">
+            <div className="feature-icon"><ShieldIcon /></div>
+            <div>
+              <h3>Checkout with confidence</h3>
+              <p>Secure Razorpay payments or Cash on Delivery, with clear order tracking.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="cta-band">
+        <div>
+          <span className="eyebrow" style={{ color: 'rgba(246,241,231,.75)' }}>Not sure where to start?</span>
+          <h2 style={{ marginTop: '.7rem' }}>Let your face find the frame.</h2>
+          <p>Open the virtual try-on, get your recommended size, and shop with confidence.</p>
+        </div>
+        <div className="cta-actions">
+          <Link to="/try-on" className="btn btn-primary btn-lg">Try on now</Link>
+          <Link to="/products" className="btn btn-ghost btn-lg">Browse frames</Link>
+        </div>
       </section>
     </div>
   );

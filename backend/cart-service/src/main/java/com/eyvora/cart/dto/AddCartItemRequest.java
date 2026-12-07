@@ -2,6 +2,7 @@ package com.eyvora.cart.dto;
 
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 public record AddCartItemRequest(
         @NotNull(message = "Product is required")

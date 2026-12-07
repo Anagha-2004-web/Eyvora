@@ -2,17 +2,35 @@ import { NavLink, Outlet, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 
+function initials(name) {
+  return (name || '')
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join('')
+    .toUpperCase();
+}
+
 export default function Layout() {
   const { isAuthenticated, isAdmin, user, logout } = useAuth();
   const { count } = useCart();
 
   return (
     <div className="app-shell">
+      <div className="announcement">
+        <div className="container announcement-inner">
+          <span>Complimentary shipping on orders over ₹2,000</span>
+          <span>Free 14-day returns</span>
+          <span>Real-time virtual try-on</span>
+        </div>
+      </div>
+
       <header className="navbar">
         <div className="container nav-inner">
           <Link to="/" className="brand" aria-label="Eyvora home">
             <span className="brand-mark">E</span>
-            <span>Eyvora</span>
+            <span className="brand-name">Eyvora</span>
           </Link>
           <nav className="nav-links">
             <NavLink to="/" end>Home</NavLink>
@@ -25,10 +43,11 @@ export default function Layout() {
           </nav>
           <div className="nav-actions">
             {isAuthenticated ? (
-              <>
-                <span className="muted" style={{ fontSize: '.9rem' }}>Hi, {user?.name?.split(' ')[0] || 'there'}</span>
+              <div className="nav-user">
+                <span className="avatar" aria-hidden="true">{initials(user?.name) || 'E'}</span>
+                <span className="nav-hello">Hi, {user?.name?.split(' ')[0] || 'there'}</span>
                 <button className="btn btn-secondary btn-sm" onClick={logout}>Logout</button>
-              </>
+              </div>
             ) : (
               <>
                 <NavLink to="/login" className="btn btn-secondary btn-sm">Login</NavLink>
@@ -38,16 +57,55 @@ export default function Layout() {
           </div>
         </div>
       </header>
+
       <main className="main-content">
         <div className="container">
           <Outlet />
         </div>
       </main>
+
       <footer className="footer">
-        <div className="container footer-inner">
-          <span>© {new Date().getFullYear()} Eyvora Eyewear</span>
-          <span>Premium eyewear with virtual try-on</span>
-          <Link to="/admin/login" style={{ fontSize: '.85rem' }}>Staff login</Link>
+        <div className="container footer-grid">
+          <div className="footer-brand">
+            <Link to="/" className="brand" aria-label="Eyvora home">
+              <span className="brand-mark">E</span>
+              <span className="brand-name">Eyvora</span>
+            </Link>
+            <p>
+              Premium eyewear with real-time virtual try-on. Find frames that fit your
+              style — and your face.
+            </p>
+          </div>
+          <div>
+            <h4>Shop</h4>
+            <div className="footer-links">
+              <Link to="/products">All frames</Link>
+              <Link to="/products?featured=true">Featured picks</Link>
+              <Link to="/try-on">Virtual try-on</Link>
+              <Link to="/cart">Your cart</Link>
+            </div>
+          </div>
+          <div>
+            <h4>Account</h4>
+            <div className="footer-links">
+              <Link to="/orders">Orders</Link>
+              <Link to="/profile">Profile &amp; prescriptions</Link>
+              <Link to="/login">Sign in</Link>
+              <Link to="/register">Create account</Link>
+            </div>
+          </div>
+          <div>
+            <h4>Support</h4>
+            <div className="footer-links">
+              <span>hello@eyvora.local</span>
+              <span>Mon–Sat, 10am–7pm IST</span>
+              <Link to="/admin/login">Staff login</Link>
+            </div>
+          </div>
+        </div>
+        <div className="container footer-bottom">
+          <span>© {new Date().getFullYear()} Eyvora Eyewear. All rights reserved.</span>
+          <span>Secure checkout · Razorpay &amp; Cash on Delivery</span>
         </div>
       </footer>
     </div>

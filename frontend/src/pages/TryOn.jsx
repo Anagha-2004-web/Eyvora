@@ -218,6 +218,13 @@ export default function TryOn() {
   const [scaleAdj, setScaleAdj] = useState(1);
   const [yAdj, setYAdj] = useState(0);
   const [opacity, setOpacity] = useState(0.95);
+  // Keep the latest value in a ref: the webcam render loop and the 3D renderer
+  // both run outside React renders, so they must not capture a stale opacity.
+  const opacityRef = useRef(0.95);
+
+  useEffect(() => {
+    opacityRef.current = opacity;
+  }, [opacity]);
   const [cartMessage, setCartMessage] = useState('');
   const [adding, setAdding] = useState(false);
   // Preview frame aspect ratio, synced to the camera/photo so both the video
@@ -252,6 +259,7 @@ export default function TryOn() {
   // ------------------------------------------------------------------
   const [threeDEnabled, setThreeDEnabled] = useState(false);
   const [threeReady, setThreeReady] = useState(false);
+  const [textureVersion, setTextureVersion] = useState(0);
   const threeCanvasRef = useRef(null);
   const threeRef = useRef(null);
 
@@ -311,7 +319,7 @@ export default function TryOn() {
       const scene = new THREE.Scene();
       const plane = new THREE.Mesh(
         new THREE.PlaneGeometry(1, 1),
-        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.97, side: THREE.DoubleSide, depthTest: false }),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: opacityRef.current, side: THREE.DoubleSide, depthTest: false }),
       );
       plane.rotation.order = 'YXZ';
       plane.renderOrder = 1;
@@ -328,12 +336,23 @@ export default function TryOn() {
     const r = threeRef.current;
     if (!r || !url) return;
     try {
-      new r.THREE.TextureLoader().load(url, (tex) => {
-        r.plane.material.map = tex;
-        r.plane.material.needsUpdate = true;
-        if ('colorSpace' in tex) tex.colorSpace = r.THREE.SRGBColorSpace;
-        else tex.encoding = r.THREE.sRGBEncoding;
-      });
+      new r.THREE.TextureLoader().load(
+        url,
+        (tex) => {
+          r.plane.material.map = tex;
+          r.plane.material.needsUpdate = true;
+          if ('colorSpace' in tex) tex.colorSpace = r.THREE.SRGBColorSpace;
+          else tex.encoding = r.THREE.sRGBEncoding;
+          // Photo mode renders once per control change. The texture usually
+          // arrives after that first render, so nudge a redraw; otherwise the
+          // untextured material stays a solid white rectangle over the face.
+          setTextureVersion((v) => v + 1);
+        },
+        undefined,
+        () => {
+          /* keep the 2D overlay if the texture cannot load */
+        },
+      );
     } catch {
       /* texture load failure: plane stays untextured */
     }
@@ -375,6 +394,11 @@ export default function TryOn() {
       }
     }
     plane.rotation.set(pitch, yaw, transform.angle);
+
+    // The opacity slider must affect the WebGL frame too, not only the 2D
+    // canvas fallback.
+    plane.material.transparent = true;
+    plane.material.opacity = opacityRef.current;
 
     renderer.render(scene, camera);
   };
@@ -461,7 +485,7 @@ export default function TryOn() {
     const pid = Number(product?.pid);
     const specUrl = product?.spec?.tryOnOverlayUrl;
     const usable = Number.isFinite(pid) && tryonFramePids.includes(pid);
-    const url = usable ? `/frames/${pid}.png?v=2` : specUrl;
+    const url = usable ? `/frames/${pid}.png?v=3` : specUrl;
 
     if (!url) {
       setOverlaySource(null);
@@ -482,7 +506,7 @@ export default function TryOn() {
       setOverlayCut(true);
       setOverlayNotice('');
       if (usable && threeDEnabled && threeReady) {
-        loadFrameTexture(`/frames/${pid}.png?v=2`);
+        loadFrameTexture(`/frames/${pid}.png?v=3`);
       }
     };
     image.onerror = () => {
@@ -503,7 +527,7 @@ export default function TryOn() {
     if (!threeReady) return;
     const pid = Number(selectedId || product?.pid);
     if (Number.isFinite(pid) && tryonFramePids.includes(pid)) {
-      loadFrameTexture(`/frames/${pid}.png?v=2`);
+      loadFrameTexture(`/frames/${pid}.png?v=3`);
     }
   }, [threeReady, selectedId, product]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -626,7 +650,7 @@ export default function TryOn() {
 
     if (draw) {
       ctx.save();
-      ctx.globalAlpha = opacity;
+      ctx.globalAlpha = opacityRef.current;
       ctx.translate(centerX, drawY);
       ctx.rotate(angle);
       if (source) {
@@ -825,7 +849,7 @@ export default function TryOn() {
     if (mode !== 'photo' || !photoUrl) return undefined;
     const timer = setTimeout(detectOnPhoto, 40);
     return () => clearTimeout(timer);
-  }, [mode, photoUrl, overlaySource, scaleAdj, yAdj, opacity, selectedId, threeDEnabled, threeReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, photoUrl, overlaySource, scaleAdj, yAdj, opacity, selectedId, threeDEnabled, threeReady, textureVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const takeSnapshot = () => {
     const canvas = canvasRef.current;
@@ -873,7 +897,8 @@ export default function TryOn() {
     <div>
       <div className="page-header">
         <div>
-          <h1>Virtual Try-On</h1>
+          <span className="eyebrow">Fit studio</span>
+          <h1 style={{ marginTop: '.6rem' }}>Virtual Try-On</h1>
           <p className="muted" style={{ margin: 0 }}>
             Real-time face tracking with your camera, or upload a front-facing photo.
           </p>
@@ -894,7 +919,7 @@ export default function TryOn() {
             <span
               className="pill"
               style={{
-                background: '#eef8f6',
+                background: 'var(--primary-soft)',
                 color: 'var(--primary)',
                 fontSize: '1.15rem',
                 padding: '.5rem 1.1rem',

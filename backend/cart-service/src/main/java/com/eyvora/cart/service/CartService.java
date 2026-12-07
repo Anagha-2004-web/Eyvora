@@ -89,7 +89,8 @@ public class CartService {
                     purchasable,
                     priceAvailable,
                     stock >= item.getQuantity(),
-                    issue
+                    issue,
+                    item.getSelectedSize()
             ));
         }
         if (responses.isEmpty()) {

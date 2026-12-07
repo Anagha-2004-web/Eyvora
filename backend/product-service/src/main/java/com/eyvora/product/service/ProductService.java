@@ -50,7 +50,7 @@ public class ProductService {
             Boolean featured,
             String gender,
             String shape,
-            String size,
+            String frameSize,
             Boolean activeOnly,
             int page,
             int size,
@@ -67,7 +67,7 @@ public class ProductService {
                 .and(ProductSpecifications.featured(featured))
                 .and(ProductSpecifications.gender(gender))
                 .and(ProductSpecifications.shape(shape))
-                .and(ProductSpecifications.size(size));
+                .and(ProductSpecifications.size(frameSize));
 
         Page<Product> result = products.findAll(spec, PageRequest.of(Math.max(page, 0), safeSize, sortBy));
         return PageResponse.from(result.map(this::toSummary));

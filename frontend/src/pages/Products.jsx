@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import api, { getErrorMessage } from '../api/client';
 import ProductCard from '../components/ProductCard';
+
+function SearchIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 export default function Products() {
   const [params, setParams] = useSearchParams();
@@ -59,54 +68,79 @@ export default function Products() {
     setParams(next);
   };
 
+  const hasFilters = Boolean(q || categoryId || inStock || featured || frameSize);
+
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1>Products</h1>
-          <p className="muted" style={{ margin: 0 }}>Browse eyeglasses, sunglasses, and frames from our catalog.</p>
+          <span className="eyebrow">The collection</span>
+          <h1 style={{ marginTop: '.6rem' }}>Find your frame</h1>
+          <p className="muted" style={{ marginTop: '.35rem' }}>
+            Eyeglasses, sunglasses and frames — with real-time virtual try-on.
+          </p>
         </div>
-        <div className="muted">{pageInfo.totalElements} items</div>
+        <div className="muted"><strong style={{ color: 'var(--text)' }}>{pageInfo.totalElements}</strong> frames</div>
       </div>
 
-      {frameSize && (
-        <div className="muted" style={{ marginBottom: '.75rem' }}>
-          Showing frames matching size <strong>{frameSize}</strong>. Sizes are approximate — use virtual try-on for a
-          face-based recommendation.
-        </div>
-      )}
-
-      <div className="toolbar card" style={{ padding: '.75rem' }}>
-        <input className="input" placeholder="Search products..." value={q}
-          onChange={(e) => update('q', e.target.value)} style={{ flex: '1 1 220px' }} />
-        <select value={categoryId} onChange={(e) => update('categoryId', e.target.value)}>
+      <div className="filter-bar">
+        <label className="filter-search">
+          <span className="sr-only">Search products</span>
+          <SearchIcon />
+          <input
+            className="input"
+            placeholder="Search frames, shapes, colours…"
+            value={q}
+            onChange={(e) => update('q', e.target.value)}
+          />
+        </label>
+        <select value={categoryId} onChange={(e) => update('categoryId', e.target.value)} aria-label="Category">
           <option value="">All categories</option>
           {categories.map((c) => <option key={c.catId} value={c.catId}>{c.name}</option>)}
         </select>
-        <select value={sort} onChange={(e) => update('sort', e.target.value)}>
+        <select value={sort} onChange={(e) => update('sort', e.target.value)} aria-label="Sort">
           <option value="latest">Latest</option>
           <option value="price_asc">Price: Low to High</option>
           <option value="price_desc">Price: High to Low</option>
           <option value="name_asc">Name</option>
           <option value="featured">Featured</option>
         </select>
-        <select value={inStock} onChange={(e) => update('inStock', e.target.value)}>
+        <select value={inStock} onChange={(e) => update('inStock', e.target.value)} aria-label="Availability">
           <option value="">Any stock</option>
           <option value="true">In stock</option>
         </select>
-        <select value={featured} onChange={(e) => update('featured', e.target.value)}>
-          <option value="">All</option>
+        <select value={featured} onChange={(e) => update('featured', e.target.value)} aria-label="Featured">
+          <option value="">All frames</option>
           <option value="true">Featured only</option>
         </select>
-        <select value={frameSize} onChange={(e) => update('frameSize', e.target.value)}>
+        <select value={frameSize} onChange={(e) => update('frameSize', e.target.value)} aria-label="Frame size">
           <option value="">Any size</option>
-          <option value="XS">XS (Extra Small)</option>
-          <option value="S">S (Small)</option>
-          <option value="M">M (Medium)</option>
-          <option value="L">L (Large)</option>
-          <option value="XL">XL (Extra Large)</option>
+          <option value="XS">XS — Extra Small</option>
+          <option value="S">S — Small</option>
+          <option value="M">M — Medium</option>
+          <option value="L">L — Large</option>
+          <option value="XL">XL — Extra Large</option>
         </select>
       </div>
+
+      {frameSize && (
+        <div className="alert info" style={{ marginBottom: '1.25rem' }}>
+          Showing frames matching size <strong>{frameSize}</strong>. Sizes are approximate — use virtual
+          try-on for a face-based recommendation.
+        </div>
+      )}
+      {hasFilters && (
+        <div className="results-bar">
+          <span>Filters applied</span>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => setParams(new URLSearchParams())}
+          >
+            Clear filters
+          </button>
+        </div>
+      )}
 
       {error && <div className="alert error" style={{ marginBottom: '1rem' }}>{error}</div>}
       {loading ? <div className="spinner" /> : items.length ? (
@@ -115,9 +149,9 @@ export default function Products() {
             {items.map((p) => <ProductCard key={p.pid} product={p} />)}
           </div>
           {pageInfo.totalPages > 1 && (
-            <div style={{ display: 'flex', gap: '.5rem', justifyContent: 'center', marginTop: '1.5rem' }}>
+            <div style={{ display: 'flex', gap: '.5rem', justifyContent: 'center', alignItems: 'center', marginTop: '2rem' }}>
               <button className="btn btn-secondary btn-sm" disabled={page <= 0} onClick={() => update('page', String(page - 1))}>Previous</button>
-              <span className="muted" style={{ alignSelf: 'center' }}>Page {page + 1} of {pageInfo.totalPages}</span>
+              <span className="muted">Page {page + 1} of {pageInfo.totalPages}</span>
               <button className="btn btn-secondary btn-sm" disabled={page + 1 >= pageInfo.totalPages} onClick={() => update('page', String(page + 1))}>Next</button>
             </div>
           )}

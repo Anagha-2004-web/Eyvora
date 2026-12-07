@@ -28,6 +28,12 @@ frontend/.env.local
 # Tools / temp
 .tools/
 *.tmp
+__pycache__/
+
+# Deck verification renders (regenerable)
+deck/render*/
+deck/report*/
+deck/capture/shots/
 
 # Local database artifacts
 *.bak
