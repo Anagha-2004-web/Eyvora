@@ -99,6 +99,8 @@ public class ProductCatalogService implements ProductCatalog {
                 product.getImageUrl(),
                 product.getPrice(),
                 product.getStock(),
+                product.getDealerId(),
+                product.getBrandName(),
                 Boolean.TRUE.equals(product.getActive())
         );
     }

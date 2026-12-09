@@ -8,6 +8,8 @@ public record ProductSnapshot(
         String imageUrl,
         BigDecimal price,
         Integer stock,
+        Integer dealerId,
+        String brandName,
         boolean active
 ) {
     public boolean purchasable() {

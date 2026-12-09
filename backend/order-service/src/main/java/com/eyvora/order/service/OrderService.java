@@ -7,6 +7,8 @@ import com.eyvora.common.api.PageResponse;
 import com.eyvora.common.exception.ApiException;
 import com.eyvora.common.security.CurrentUser;
 import com.eyvora.common.util.Money;
+import com.eyvora.dealer.entity.Dealer;
+import com.eyvora.dealer.repository.DealerRepository;
 import com.eyvora.notification.dto.PaymentEmailData;
 import com.eyvora.notification.dto.PaymentEmailItem;
 import com.eyvora.notification.service.EmailNotificationService;
@@ -16,10 +18,13 @@ import com.eyvora.order.dto.OrderResponse;
 import com.eyvora.order.dto.OrderSummaryResponse;
 import com.eyvora.order.dto.PlaceOrderRequest;
 import com.eyvora.order.dto.PrescriptionSelection;
+import com.eyvora.order.dto.SubOrderResponse;
 import com.eyvora.order.dto.UpdateOrderStatusRequest;
 import com.eyvora.order.dto.UpdatePaymentStatusRequest;
 import com.eyvora.order.entity.Order;
 import com.eyvora.order.entity.OrderItem;
+import com.eyvora.order.entity.SubOrder;
+import com.eyvora.order.entity.SubOrderStatus;
 import com.eyvora.order.repository.OrderRepository;
 import com.eyvora.payment.entity.PaymentTransaction;
 import com.eyvora.payment.service.PaymentService;
@@ -33,6 +38,8 @@ import com.eyvora.user.service.PrescriptionService;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -58,11 +65,15 @@ public class OrderService {
     private final UserRepository userRepository;
     private final PrescriptionService prescriptionService;
     private final EmailNotificationService notifications;
+    private final DealerRepository dealerRepository;
+    private final OrderSplitter orderSplitter;
+    private final ShipmentEventService shipmentEvents;
 
     public OrderService(OrderRepository orders, CartService cartService, ProductCatalog productCatalog,
                         PaymentService paymentService, ProductRepository productRepository,
                         UserRepository userRepository, PrescriptionService prescriptionService,
-                        EmailNotificationService notifications) {
+                        EmailNotificationService notifications, DealerRepository dealerRepository,
+                        OrderSplitter orderSplitter, ShipmentEventService shipmentEvents) {
         this.orders = orders;
         this.cartService = cartService;
         this.productCatalog = productCatalog;
@@ -71,6 +82,9 @@ public class OrderService {
         this.userRepository = userRepository;
         this.prescriptionService = prescriptionService;
         this.notifications = notifications;
+        this.dealerRepository = dealerRepository;
+        this.orderSplitter = orderSplitter;
+        this.shipmentEvents = shipmentEvents;
     }
 
     @Transactional
@@ -86,7 +100,7 @@ public class OrderService {
         CheckoutSnapshot snapshot = cartService.createCheckoutSnapshot(uid);
         Order order = buildOrder(uid, snapshot, "cod", Order.PAYMENT_UNPAID, request);
         order.setStatus(Order.STATUS_PENDING);
-        Order saved = persistOrderWithStock(order, snapshot.items(), uid);
+        Order saved = persistOrderWithSubOrders(order, snapshot.items(), uid);
         return toDetail(saved, snapshot.items());
     }
 
@@ -118,7 +132,7 @@ public class OrderService {
 
         Order order = buildOrder(uid, snapshot, "razorpay", Order.PAYMENT_PAID, request);
         order.setStatus(Order.STATUS_PROCESSING);
-        Order saved = persistOrderWithStock(order, snapshot.items(), uid);
+        Order saved = persistOrderWithSubOrders(order, snapshot.items(), uid);
         paymentService.attachOrder(razorpayOrderId, uid, saved.getOrderId());
         OrderResponse detail = toDetail(saved, snapshot.items());
         sendPaymentReceipt(uid, tx, detail);
@@ -158,6 +172,8 @@ public class OrderService {
         Order order = new Order();
         order.setUserUid(uid);
         order.setTotalAmount(Money.amount(snapshot.subtotal()));
+        order.setSubtotalAmount(Money.amount(snapshot.subtotal()));
+        order.setPlatformFee(BigDecimal.ZERO);
         order.setPaymentMethod(paymentMethod);
         order.setPaymentStatus(paymentStatus);
         order.setShippingAddress(request.shipping().toText());
@@ -241,24 +257,47 @@ public class OrderService {
         return value == null ? "\u2014" : value.stripTrailingZeros().toPlainString();
     }
 
-    private Order persistOrderWithStock(Order order, List<CheckoutLine> lines, Integer uid) {
+    private Order persistOrderWithSubOrders(Order order, List<CheckoutLine> lines, Integer uid) {
+        // Resolve seller data for every line in one shot (no N+1).
+        Map<Integer, ProductSnapshot> products = productCatalog.snapshots(
+                lines.stream().map(CheckoutLine::productId).distinct().toList());
+        Map<Integer, Dealer> dealers = loadDealers(products);
+
         // Reserve stock first to fail fast on race conditions.
         for (CheckoutLine line : lines) {
             productCatalog.reserveStock(line.productId(), line.quantity());
         }
-        for (CheckoutLine line : lines) {
-            OrderItem item = new OrderItem();
-            item.setOrder(order);
-            item.setProductPid(line.productId());
-            item.setQuantity(line.quantity());
-            item.setSelectedSize(line.selectedSize());
-            item.setPricePerUnit(Money.amount(line.unitPrice()));
-            item.setTotalPrice(Money.amount(line.lineTotal()));
-            order.getItems().add(item);
-        }
+
+        // Split the checkout into one sub-order per dealer. The splitter also
+        // snapshots names, brands, images and commission rates.
+        List<SubOrder> subOrders = orderSplitter.split(order, lines, products, dealers);
+        order.getSubOrders().addAll(subOrders);
+
         Order saved = orders.save(order);
+
+        // Timeline rows need the generated sub-order ids, so they are written
+        // after the first flush. Best-effort: never fail an order for audit rows.
+        for (SubOrder subOrder : saved.getSubOrders()) {
+            shipmentEvents.record(subOrder, subOrder.getStatus(), "Order placed", uid);
+        }
+
         cartService.clearMyCart();
         return saved;
+    }
+
+    private Map<Integer, Dealer> loadDealers(Map<Integer, ProductSnapshot> products) {
+        Set<Integer> dealerIds = new LinkedHashSet<>();
+        for (ProductSnapshot snapshot : products.values()) {
+            if (snapshot.dealerId() != null) {
+                dealerIds.add(snapshot.dealerId());
+            }
+        }
+        Map<Integer, Dealer> dealers = new HashMap<>();
+        if (!dealerIds.isEmpty()) {
+            dealerRepository.findAllById(dealerIds)
+                    .forEach(dealer -> dealers.put(dealer.getDealerId(), dealer));
+        }
+        return dealers;
     }
 
     private void validateSnapshotAgainstCatalog(CheckoutSnapshot snapshot) {
@@ -366,15 +405,33 @@ public class OrderService {
         if (Order.STATUS_CANCELLED.equals(old)) {
             return;
         }
-        // Restore stock
-        if (order.getItems() != null) {
+        String safeReason = trimTo(reason, 255);
+
+        // Split orders: cancel each shop's leg and release only its stock.
+        if (order.getSubOrders() != null && !order.getSubOrders().isEmpty()) {
+            for (SubOrder subOrder : order.getSubOrders()) {
+                if (SubOrderStatus.isTerminal(subOrder.getStatus())) {
+                    continue;
+                }
+                if (subOrder.getItems() != null) {
+                    for (OrderItem item : subOrder.getItems()) {
+                        productCatalog.releaseStock(item.getProductPid(), item.getQuantity());
+                    }
+                }
+                subOrder.setStatus(SubOrderStatus.CANCELLED);
+                subOrder.setCancelledAt(LocalDateTime.now());
+                subOrder.setCancellationReason(safeReason);
+                shipmentEvents.record(subOrder, SubOrderStatus.CANCELLED, safeReason, CurrentUser.uid());
+            }
+        } else if (order.getItems() != null) {
+            // Legacy orders created before order splitting.
             for (OrderItem item : order.getItems()) {
                 productCatalog.releaseStock(item.getProductPid(), item.getQuantity());
             }
         }
+
         order.setStatus(Order.STATUS_CANCELLED);
         order.setCancelledAt(LocalDateTime.now());
-        String safeReason = trimTo(reason, 255);
         if (Order.PAYMENT_PAID.equals(order.getPaymentStatus())) {
             // The payment was captured. Refunds are processed at the gateway (or manually in
             // test mode); until that is confirmed the payment stays 'paid' and the order
@@ -436,26 +493,47 @@ public class OrderService {
     }
 
     public OrderResponse toDetail(Order order, List<CheckoutLine> knownLines) {
-        List<OrderItemResponse> itemResponses = new ArrayList<>();
+        Map<Integer, ProductSnapshot> snapshots = Map.of();
         if (order.getItems() != null && !order.getItems().isEmpty()) {
             List<Integer> pids = order.getItems().stream().map(OrderItem::getProductPid).distinct().toList();
-            Map<Integer, ProductSnapshot> snapshots = productCatalog.snapshots(pids);
+            snapshots = productCatalog.snapshots(pids);
+        }
+        final Map<Integer, ProductSnapshot> itemSnapshots = snapshots;
+
+        List<OrderItemResponse> itemResponses = new ArrayList<>();
+        if (order.getItems() != null) {
             for (OrderItem item : order.getItems()) {
-                ProductSnapshot snap = snapshots.get(item.getProductPid());
-                String name = snap != null ? snap.name() : (knownName(knownLines, item.getProductPid()));
-                String image = snap != null ? snap.imageUrl() : (knownImage(knownLines, item.getProductPid()));
-                itemResponses.add(new OrderItemResponse(
-                        item.getItemId(),
-                        item.getProductPid(),
-                        name != null ? name : "Product #" + item.getProductPid(),
-                        image,
-                        item.getQuantity(),
-                        Money.amount(item.getPricePerUnit()),
-                        Money.amount(item.getTotalPrice()),
-                        item.getSelectedSize()
+                itemResponses.add(toItemResponse(item, itemSnapshots, knownLines));
+            }
+        }
+
+        List<SubOrderResponse> subOrderResponses = new ArrayList<>();
+        if (order.getSubOrders() != null) {
+            for (SubOrder subOrder : order.getSubOrders()) {
+                List<OrderItemResponse> legItems = subOrder.getItems() == null
+                        ? List.of()
+                        : subOrder.getItems().stream()
+                                .map(item -> toItemResponse(item, itemSnapshots, knownLines))
+                                .toList();
+                subOrderResponses.add(new SubOrderResponse(
+                        subOrder.getSubOrderId(),
+                        subOrder.getDealerId(),
+                        subOrder.getDealerName(),
+                        subOrder.getStatus(),
+                        Money.amount(subOrder.getSubtotal()),
+                        subOrder.getTrackingNumber(),
+                        subOrder.getCourierPartner(),
+                        subOrder.getTrackingUrl(),
+                        subOrder.getEstimatedDelivery(),
+                        subOrder.getShippedAt(),
+                        subOrder.getDeliveredAt(),
+                        subOrder.getCancelledAt(),
+                        subOrder.getCancellationReason(),
+                        legItems
                 ));
             }
         }
+
         return new OrderResponse(
                 order.getOrderId(),
                 order.getUserUid(),
@@ -472,7 +550,38 @@ public class OrderService {
                 order.getDeliveredAt(),
                 order.getCancelledAt(),
                 order.getCreatedAt(),
-                itemResponses
+                itemResponses,
+                order.getSubtotalAmount() == null
+                        ? Money.amount(order.getTotalAmount())
+                        : Money.amount(order.getSubtotalAmount()),
+                Money.amount(order.getPlatformFee()),
+                subOrderResponses
+        );
+    }
+
+    private OrderItemResponse toItemResponse(OrderItem item, Map<Integer, ProductSnapshot> snapshots,
+                                             List<CheckoutLine> knownLines) {
+        ProductSnapshot snap = snapshots.get(item.getProductPid());
+        String name = item.getProductNameSnapshot();
+        if (name == null || name.isBlank()) {
+            name = snap != null ? snap.name() : knownName(knownLines, item.getProductPid());
+        }
+        String image = item.getImageUrlSnapshot() != null
+                ? item.getImageUrlSnapshot()
+                : (snap != null ? snap.imageUrl() : knownImage(knownLines, item.getProductPid()));
+        String brand = item.getBrandName() != null
+                ? item.getBrandName()
+                : (snap != null ? snap.brandName() : null);
+        return new OrderItemResponse(
+                item.getItemId(),
+                item.getProductPid(),
+                name != null ? name : "Product #" + item.getProductPid(),
+                image,
+                item.getQuantity(),
+                Money.amount(item.getPricePerUnit()),
+                Money.amount(item.getTotalPrice()),
+                item.getSelectedSize(),
+                brand
         );
     }
 

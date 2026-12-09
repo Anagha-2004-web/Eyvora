@@ -34,6 +34,11 @@
         </dependency>
         <dependency>
             <groupId>com.eyvora</groupId>
+            <artifactId>dealer-service</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.eyvora</groupId>
             <artifactId>payment-service</artifactId>
             <version>${project.version}</version>
         </dependency>

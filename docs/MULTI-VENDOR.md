@@ -62,6 +62,28 @@ The parent status is derived from its sub-orders, not edited directly. Stock is
 released per sub-order, so cancelling one shop's leg never frees another shop's
 inventory. Commission is snapshotted on the sub-order at checkout.
 
+### Status flow
+
+`pending → confirmed → packed → shipped → out_for_delivery → delivered`
+
+`pending/confirmed/packed → cancelled` is also allowed. Any other jump is
+rejected with HTTP 409. Prepaid orders start at `confirmed`; COD orders start
+at `pending` and wait for the dealer to accept them.
+
+### Dealer API
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/dealer/me` | Shop profile, approval status, commission and product count |
+| `GET /api/dealer/orders?status=&page=&size=` | Only this shop's shipments |
+| `GET /api/dealer/orders/{subOrderId}` | One shipment with items, address, prescription and timeline |
+| `PATCH /api/dealer/orders/{subOrderId}/status` | Confirm / pack / ship / deliver / cancel |
+
+The dealer id always comes from the authenticated account (`DealerContext`);
+no endpoint accepts a `dealerId` from the client. Shipping requires a courier
+and an AWB, defaults the ETA to +5 days, and stores a demo tracking link on the
+sub-order. Every transition is appended to `shipment_events`.
+
 ## Deliberately simulated (college demo)
 
 - No real dealer onboarding/KYC/GST verification: shops are pre-approved.
@@ -76,8 +98,8 @@ inventory. Commission is snapshotted on the sub-order at checkout.
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Schema V12-V17, roles, dealer model, demo seed, schema guard | **Done** |
-| 2 | Sub-order entity, checkout splitting, dealer-scoped order API | Next |
-| 3 | Dealer dashboard: inventory CRUD, try-on upload, fulfilment | Planned |
+| 2 | Sub-order entity, checkout splitting, dealer-scoped order API | **Done** |
+| 3 | Dealer dashboard: inventory CRUD, try-on upload, fulfilment | Next |
 | 4 | Storefront "Sold by", brand/city filters, split tracking UI | Planned |
 | 5 | Super-admin approval queue, analytics, email outbox | Planned |
 

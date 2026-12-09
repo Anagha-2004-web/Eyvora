@@ -20,6 +20,9 @@ public record OrderResponse(
         LocalDateTime deliveredAt,
         LocalDateTime cancelledAt,
         LocalDateTime createdAt,
-        List<OrderItemResponse> items
+        List<OrderItemResponse> items,
+        BigDecimal subtotalAmount,
+        BigDecimal platformFee,
+        List<SubOrderResponse> subOrders
 ) {
 }

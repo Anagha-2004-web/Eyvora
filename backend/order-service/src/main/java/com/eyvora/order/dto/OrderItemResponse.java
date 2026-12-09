@@ -10,6 +10,7 @@ public record OrderItemResponse(
         Integer quantity,
         BigDecimal pricePerUnit,
         BigDecimal totalPrice,
-        String selectedSize
+        String selectedSize,
+        String brandName
 ) {
 }
