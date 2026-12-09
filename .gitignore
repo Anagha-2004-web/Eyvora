@@ -41,3 +41,7 @@ deck/capture/shots/
 eyvora_backup.sql
 eyvora_pre_migration_*.sql
 *.sql.gz
+
+# Local runtime state
+uploads/
+

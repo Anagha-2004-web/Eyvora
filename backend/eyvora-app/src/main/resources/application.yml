@@ -28,6 +28,10 @@ spring:
   jackson:
     serialization:
       write-dates-as-timestamps: false
+  servlet:
+    multipart:
+      max-file-size: ${UPLOAD_MAX_FILE_SIZE:5MB}
+      max-request-size: ${UPLOAD_MAX_REQUEST_SIZE:6MB}
   mail:
     host: ${MAIL_HOST:}
     port: ${MAIL_PORT:587}
@@ -67,6 +71,11 @@ springdoc:
 app:
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174}
+  upload:
+    # Dealer try-on cut-outs and other demo uploads. Relative paths resolve
+    # against the process working directory (repo root when using run-local.ps1).
+    dir: ${UPLOAD_DIR:uploads}
+    public-base-url: ${UPLOAD_PUBLIC_BASE_URL:http://localhost:8080}
   jwt:
     secret: ${JWT_SECRET:change-this-development-secret-to-at-least-32-bytes-minimum-key}
     expiry-minutes: ${JWT_EXPIRY_MINUTES:120}

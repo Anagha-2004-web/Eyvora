@@ -28,6 +28,7 @@ function toForm(product) {
     name: product?.name || '',
     description: product?.description || '',
     categoryId: product?.categoryId ? String(product.categoryId) : '',
+    brandId: product?.brandId ? String(product.brandId) : '',
     price: product?.price != null ? String(product.price) : '0',
     compareAtPrice: product?.compareAtPrice != null ? String(product.compareAtPrice) : '',
     stock: product?.stock != null ? String(product.stock) : '0',
@@ -55,7 +56,7 @@ function intOrNull(value) {
   return parsed === null ? null : Math.round(parsed);
 }
 
-export default function AdminProductEditor({ product, categories, onClose, onSaved }) {
+export default function AdminProductEditor({ product, categories, brands = [], onClose, onSaved }) {
   const [form, setForm] = useState(() => toForm(product));
   const [detail, setDetail] = useState(product);
   const [saving, setSaving] = useState(false);
@@ -88,6 +89,7 @@ export default function AdminProductEditor({ product, categories, onClose, onSav
     name: form.name.trim(),
     description: emptyToNull(form.description),
     categoryId: form.categoryId ? Number(form.categoryId) : null,
+    brandId: form.brandId ? Number(form.brandId) : null,
     price: numberOrNull(form.price) ?? 0,
     compareAtPrice: numberOrNull(form.compareAtPrice),
     stock: intOrNull(form.stock) ?? 0,
@@ -232,7 +234,7 @@ export default function AdminProductEditor({ product, categories, onClose, onSav
           {notice && <div className="alert success" style={{ marginTop: '1rem' }}>{notice}</div>}
 
           <form onSubmit={save} className="form-grid" style={{ marginTop: '1rem' }}>
-            <div className="form-grid cols-2">
+            <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
               <div className="field">
                 <label>Name *</label>
                 <input className="input" value={form.name} onChange={set('name')} maxLength={100} />
@@ -243,6 +245,15 @@ export default function AdminProductEditor({ product, categories, onClose, onSav
                   <option value="">Uncategorized</option>
                   {categories.map((category) => (
                     <option key={category.catId} value={category.catId}>{category.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Brand</label>
+                <select className="input" value={form.brandId} onChange={set('brandId')}>
+                  <option value="">No brand</option>
+                  {brands.map((brand) => (
+                    <option key={brand.brandId} value={brand.brandId}>{brand.name}</option>
                   ))}
                 </select>
               </div>

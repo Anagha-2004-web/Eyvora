@@ -15,6 +15,8 @@ public record DealerSubOrderResponse(
         Integer dealerId,
         String dealerName,
         String status,
+        String customerName,
+        String customerPhone,
         BigDecimal subtotal,
         BigDecimal commissionRate,
         BigDecimal commissionAmount,

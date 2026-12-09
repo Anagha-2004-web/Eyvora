@@ -5,6 +5,7 @@ import com.eyvora.common.exception.ApiException;
 import com.eyvora.common.security.CurrentUser;
 import com.eyvora.common.util.Money;
 import com.eyvora.dealer.context.DealerContext;
+import com.eyvora.order.dto.DealerStatsResponse;
 import com.eyvora.order.dto.DealerSubOrderResponse;
 import com.eyvora.order.dto.OrderItemResponse;
 import com.eyvora.order.dto.UpdateSubOrderStatusRequest;
@@ -16,8 +17,13 @@ import com.eyvora.order.repository.OrderRepository;
 import com.eyvora.order.repository.SubOrderRepository;
 import com.eyvora.order.util.TrackingLinks;
 import com.eyvora.product.catalog.ProductCatalog;
+import com.eyvora.product.repository.ProductRepository;
+import com.eyvora.user.entity.User;
+import com.eyvora.user.repository.UserRepository;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -36,17 +42,52 @@ public class DealerOrderService {
     private final DealerContext dealerContext;
     private final ShipmentEventService shipmentEvents;
     private final ProductCatalog productCatalog;
+    private final ProductRepository products;
+    private final UserRepository users;
 
     public DealerOrderService(SubOrderRepository subOrders,
                               OrderRepository orders,
                               DealerContext dealerContext,
                               ShipmentEventService shipmentEvents,
-                              ProductCatalog productCatalog) {
+                              ProductCatalog productCatalog,
+                              ProductRepository products,
+                              UserRepository users) {
         this.subOrders = subOrders;
         this.orders = orders;
         this.dealerContext = dealerContext;
         this.shipmentEvents = shipmentEvents;
         this.productCatalog = productCatalog;
+        this.products = products;
+        this.users = users;
+    }
+
+    @Transactional(readOnly = true)
+    public DealerStatsResponse stats() {
+        Integer dealerId = dealerContext.requireDealer().getDealerId();
+        long delivered = subOrders.countByDealerIdAndStatus(dealerId, SubOrderStatus.DELIVERED);
+        long cancelled = subOrders.countByDealerIdAndStatus(dealerId, SubOrderStatus.CANCELLED);
+        long pending = subOrders.countByDealerIdAndStatusIn(dealerId, List.of(
+                SubOrderStatus.PENDING, SubOrderStatus.CONFIRMED, SubOrderStatus.PACKED));
+        long shipped = subOrders.countByDealerIdAndStatusIn(dealerId, List.of(
+                SubOrderStatus.SHIPPED, SubOrderStatus.OUT_FOR_DELIVERY));
+        BigDecimal gross = Money.amount(subOrders.sumDeliveredSubtotal(dealerId));
+        BigDecimal net = Money.amount(subOrders.sumDeliveredEarnings(dealerId));
+        return new DealerStatsResponse(
+                products.countByDealerId(dealerId),
+                products.countByDealerIdAndActiveTrue(dealerId),
+                products.countByDealerIdAndStockLessThanEqual(dealerId, 3),
+                subOrders.countByDealerId(dealerId),
+                pending,
+                shipped,
+                delivered,
+                cancelled,
+                gross,
+                net,
+                Money.amount(gross.subtract(net)),
+                subOrders.findTop5ByDealerIdOrderBySubOrderIdDesc(dealerId).stream()
+                        .map(this::toResponse)
+                        .toList()
+        );
     }
 
     @Transactional(readOnly = true)
@@ -136,12 +177,17 @@ public class DealerOrderService {
 
     private DealerSubOrderResponse toResponse(SubOrder subOrder) {
         Order order = subOrder.getOrder();
+        User customer = order == null || order.getUserUid() == null
+                ? null
+                : users.findById(order.getUserUid()).orElse(null);
         return new DealerSubOrderResponse(
                 subOrder.getSubOrderId(),
                 order == null ? null : order.getOrderId(),
                 subOrder.getDealerId(),
                 subOrder.getDealerName(),
                 subOrder.getStatus(),
+                customer == null ? null : customer.getName(),
+                customer == null ? null : customer.getPhoneNumber(),
                 Money.amount(subOrder.getSubtotal()),
                 Money.amount(subOrder.getCommissionRate()),
                 Money.amount(subOrder.getCommissionAmount()),

@@ -46,6 +46,12 @@ export default function ProductCard({ product }) {
             <span className="price compare">{formatCurrency(product.compareAtPrice)}</span>
           )}
         </div>
+        {product.dealerName && (
+          <div className="sold-by muted" style={{ fontSize: '.82rem', marginTop: '.35rem' }}>
+            Sold by <strong style={{ color: 'var(--text)' }}>{product.dealerName}</strong>
+            {product.dealerCity ? ` · ${product.dealerCity}` : ''}
+          </div>
+        )}
         {sizeOptions.length > 0 && (
           <div className="size-hint">Sizes: {sizeOptions.join(' · ')}</div>
         )}

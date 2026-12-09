@@ -435,7 +435,9 @@ export default function TryOn() {
         // the picker. The rest would paint their photo background over the face.
         const overlayPids = new Set((tryonFramePids || []).map(Number));
         const safe = (Array.isArray(list) ? list : []).filter(
-          (item) => item.imageUrl && overlayPids.has(Number(item.pid)),
+          (item) => item.imageUrl
+            && (overlayPids.has(Number(item.pid))
+              || (item.tryOnAssetUrl && String(item.tryOnStatus || '').toLowerCase() === 'approved')),
         );
         setProducts(safe);
         if (!initialProductId && safe.length) {
@@ -483,9 +485,17 @@ export default function TryOn() {
   // photo could not be cut cleanly fall back to a guide outline.
   useEffect(() => {
     const pid = Number(product?.pid);
+    const uploadedUrl = product?.tryOnAssetUrl && !String(product.tryOnAssetUrl).startsWith('/frames/')
+      ? product.tryOnAssetUrl
+      : null;
+    const builtInUrl = Number.isFinite(pid) && tryonFramePids.includes(pid)
+      ? `/frames/${pid}.png?v=3`
+      : null;
     const specUrl = product?.spec?.tryOnOverlayUrl;
-    const usable = Number.isFinite(pid) && tryonFramePids.includes(pid);
-    const url = usable ? `/frames/${pid}.png?v=3` : specUrl;
+    const url = uploadedUrl || specUrl || builtInUrl;
+    // Bundled frames are already cut to transparency; anything else needs
+    // background removal before it can be overlaid.
+    const preCut = !uploadedUrl && !specUrl && Boolean(builtInUrl);
 
     if (!url) {
       setOverlaySource(null);
@@ -498,15 +508,15 @@ export default function TryOn() {
 
     let cancelled = false;
     const image = new Image();
-    if (!usable) image.crossOrigin = 'anonymous';
+    if (!preCut) image.crossOrigin = 'anonymous';
     image.onload = () => {
       if (cancelled) return;
-      const source = usable ? image : buildOverlaySource(image);
+      const source = preCut ? image : buildOverlaySource(image);
       setOverlaySource(source);
       setOverlayCut(true);
       setOverlayNotice('');
-      if (usable && threeDEnabled && threeReady) {
-        loadFrameTexture(`/frames/${pid}.png?v=3`);
+      if (preCut && threeDEnabled && threeReady) {
+        loadFrameTexture(builtInUrl);
       }
     };
     image.onerror = () => {

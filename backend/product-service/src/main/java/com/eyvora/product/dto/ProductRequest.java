@@ -18,6 +18,8 @@ public record ProductRequest(
 
         Integer categoryId,
 
+        Integer brandId,
+
         @NotNull(message = "Price is required")
         @DecimalMin(value = "0.00", message = "Price cannot be negative")
         BigDecimal price,

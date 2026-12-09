@@ -3,6 +3,8 @@ package com.eyvora.product.service;
 import com.eyvora.common.api.PageResponse;
 import com.eyvora.common.exception.ApiException;
 import com.eyvora.common.util.Money;
+import com.eyvora.dealer.entity.Dealer;
+import com.eyvora.dealer.repository.DealerRepository;
 import com.eyvora.product.dto.PriceStockRequest;
 import com.eyvora.product.dto.ProductImageRequest;
 import com.eyvora.product.dto.ProductImageResponse;
@@ -12,15 +14,19 @@ import com.eyvora.product.dto.ProductSpecRequest;
 import com.eyvora.product.dto.ProductSpecResponse;
 import com.eyvora.product.dto.ProductStatusRequest;
 import com.eyvora.product.dto.ProductSummaryResponse;
+import com.eyvora.product.entity.Brand;
 import com.eyvora.product.entity.Category;
 import com.eyvora.product.entity.Product;
 import com.eyvora.product.entity.ProductImage;
 import com.eyvora.product.entity.ProductSpec;
+import com.eyvora.product.repository.BrandRepository;
 import com.eyvora.product.repository.ProductRepository;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -34,16 +40,25 @@ public class ProductService {
 
     private final ProductRepository products;
     private final CategoryService categories;
+    private final BrandRepository brands;
+    private final DealerRepository dealers;
 
-    public ProductService(ProductRepository products, CategoryService categories) {
+    public ProductService(ProductRepository products,
+                          CategoryService categories,
+                          BrandRepository brands,
+                          DealerRepository dealers) {
         this.products = products;
         this.categories = categories;
+        this.brands = brands;
+        this.dealers = dealers;
     }
 
     @Transactional(readOnly = true)
     public PageResponse<ProductSummaryResponse> list(
             String q,
             Integer categoryId,
+            Integer brandId,
+            String city,
             BigDecimal minPrice,
             BigDecimal maxPrice,
             Boolean inStock,
@@ -60,6 +75,8 @@ public class ProductService {
         Sort sortBy = parseSort(sort);
         Specification<Product> spec = Specification.where(ProductSpecifications.active(activeOnly))
                 .and(ProductSpecifications.categoryId(categoryId))
+                .and(ProductSpecifications.brandId(brandId))
+                .and(ProductSpecifications.dealerCity(city))
                 .and(ProductSpecifications.search(q))
                 .and(ProductSpecifications.minPrice(minPrice))
                 .and(ProductSpecifications.maxPrice(maxPrice))
@@ -70,7 +87,8 @@ public class ProductService {
                 .and(ProductSpecifications.size(frameSize));
 
         Page<Product> result = products.findAll(spec, PageRequest.of(Math.max(page, 0), safeSize, sortBy));
-        return PageResponse.from(result.map(this::toSummary));
+        Map<Integer, Dealer> dealerMap = dealersByIds(result.getContent());
+        return PageResponse.from(result.map(product -> toSummary(product, dealerMap.get(product.getDealerId()))));
     }
 
     @Transactional(readOnly = true)
@@ -90,9 +108,12 @@ public class ProductService {
     @Transactional(readOnly = true)
     public List<ProductSummaryResponse> featured(int limit) {
         int safeLimit = Math.min(Math.max(limit, 1), 24);
-        return products.findByActiveTrueAndFeaturedTrueOrderByUpdatedAtDesc().stream()
+        List<Product> top = products.findByActiveTrueAndFeaturedTrueOrderByUpdatedAtDesc().stream()
                 .limit(safeLimit)
-                .map(this::toSummary)
+                .toList();
+        Map<Integer, Dealer> dealerMap = dealersByIds(top);
+        return top.stream()
+                .map(product -> toSummary(product, dealerMap.get(product.getDealerId())))
                 .toList();
     }
 
@@ -177,8 +198,13 @@ public class ProductService {
                 .orElseThrow(() -> ApiException.notFound("Product not found.")));
     }
 
-    private void apply(Product product, ProductRequest request) {
+    void apply(Product product, ProductRequest request) {
         Category category = request.categoryId() == null ? null : categories.require(request.categoryId());
+        if (request.brandId() != null) {
+            Brand brand = brands.findById(request.brandId())
+                    .orElseThrow(() -> ApiException.notFound("Brand not found."));
+            product.setBrand(brand);
+        }
         product.setName(request.name().trim());
         product.setDescription(trimToNull(request.description()));
         product.setCategory(category);
@@ -225,6 +251,10 @@ public class ProductService {
     }
 
     public ProductSummaryResponse toSummary(Product product) {
+        return toSummary(product, dealerOf(product.getDealerId()));
+    }
+
+    public ProductSummaryResponse toSummary(Product product, Dealer dealer) {
         BigDecimal price = Money.amount(product.getPrice());
         Integer stock = product.getStock() == null ? 0 : product.getStock();
         boolean priceAvailable = price.signum() > 0;
@@ -235,6 +265,11 @@ public class ProductService {
                 product.getName(),
                 product.getCategoryId(),
                 product.getCategoryName(),
+                product.getBrandId(),
+                product.getBrandName(),
+                product.getDealerId(),
+                dealer == null ? null : dealer.getShopName(),
+                dealer == null ? null : dealer.getCity(),
                 price,
                 product.getCompareAtPrice(),
                 stock,
@@ -246,11 +281,17 @@ public class ProductService {
                 inStock,
                 spec == null ? null : spec.getFrameShape(),
                 spec == null ? null : spec.getFrameColor(),
-                spec == null ? null : spec.getFrameSize()
+                spec == null ? null : spec.getFrameSize(),
+                product.getTryOnAssetUrl(),
+                product.getTryOnStatus()
         );
     }
 
     public ProductResponse toDetail(Product product) {
+        return toDetail(product, dealerOf(product.getDealerId()));
+    }
+
+    public ProductResponse toDetail(Product product, Dealer dealer) {
         BigDecimal price = Money.amount(product.getPrice());
         Integer stock = product.getStock() == null ? 0 : product.getStock();
         boolean priceAvailable = price.signum() > 0;
@@ -261,6 +302,11 @@ public class ProductService {
                 product.getDescription(),
                 product.getCategoryId(),
                 product.getCategoryName(),
+                product.getBrandId(),
+                product.getBrandName(),
+                product.getDealerId(),
+                dealer == null ? null : dealer.getShopName(),
+                dealer == null ? null : dealer.getCity(),
                 price,
                 product.getCompareAtPrice(),
                 stock,
@@ -272,10 +318,33 @@ public class ProductService {
                 Boolean.TRUE.equals(product.getActive()) && priceAvailable && inStock,
                 priceAvailable,
                 inStock,
+                product.getTryOnAssetUrl(),
+                product.getTryOnStatus(),
                 toSpecResponse(product.getSpec()),
                 product.getCreatedAt(),
                 product.getUpdatedAt()
         );
+    }
+
+    private Dealer dealerOf(Integer dealerId) {
+        return dealerId == null ? null : dealers.findById(dealerId).orElse(null);
+    }
+
+    private Map<Integer, Dealer> dealersByIds(List<Product> products) {
+        Set<Integer> ids = new LinkedHashSet<>();
+        for (Product product : products) {
+            if (product.getDealerId() != null) {
+                ids.add(product.getDealerId());
+            }
+        }
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Integer, Dealer> map = new HashMap<>();
+        for (Dealer dealer : dealers.findAllById(ids)) {
+            map.put(dealer.getDealerId(), dealer);
+        }
+        return map;
     }
 
     private ProductSpecResponse toSpecResponse(ProductSpec spec) {

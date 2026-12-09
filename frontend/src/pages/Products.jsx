@@ -16,12 +16,16 @@ export default function Products() {
   const [params, setParams] = useSearchParams();
   const [items, setItems] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [brands, setBrands] = useState([]);
+  const [dealers, setDealers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [pageInfo, setPageInfo] = useState({ page: 0, totalPages: 0, totalElements: 0 });
 
   const q = params.get('q') || '';
   const categoryId = params.get('categoryId') || '';
+  const brandId = params.get('brandId') || '';
+  const city = params.get('city') || '';
   const sort = params.get('sort') || 'latest';
   const inStock = params.get('inStock') || '';
   const featured = params.get('featured') || '';
@@ -30,6 +34,8 @@ export default function Products() {
 
   useEffect(() => {
     api.get('/api/categories').then(({ data }) => setCategories(Array.isArray(data) ? data : [])).catch(() => {});
+    api.get('/api/brands').then(({ data }) => setBrands(Array.isArray(data) ? data : [])).catch(() => {});
+    api.get('/api/dealers').then(({ data }) => setDealers(Array.isArray(data) ? data : [])).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -40,6 +46,8 @@ export default function Products() {
         const query = new URLSearchParams();
         if (q) query.set('q', q);
         if (categoryId) query.set('categoryId', categoryId);
+        if (brandId) query.set('brandId', brandId);
+        if (city) query.set('city', city);
         if (sort) query.set('sort', sort);
         if (inStock) query.set('inStock', inStock);
         if (featured) query.set('featured', featured);
@@ -59,7 +67,7 @@ export default function Products() {
     }
     load();
     return () => { mounted = false; };
-  }, [q, categoryId, sort, inStock, featured, frameSize, page]);
+  }, [q, categoryId, brandId, city, sort, inStock, featured, frameSize, page]);
 
   const update = (key, value) => {
     const next = new URLSearchParams(params);
@@ -68,7 +76,7 @@ export default function Products() {
     setParams(next);
   };
 
-  const hasFilters = Boolean(q || categoryId || inStock || featured || frameSize);
+  const hasFilters = Boolean(q || categoryId || brandId || city || inStock || featured || frameSize);
 
   return (
     <div>
@@ -97,6 +105,14 @@ export default function Products() {
         <select value={categoryId} onChange={(e) => update('categoryId', e.target.value)} aria-label="Category">
           <option value="">All categories</option>
           {categories.map((c) => <option key={c.catId} value={c.catId}>{c.name}</option>)}
+        </select>
+        <select value={brandId} onChange={(e) => update('brandId', e.target.value)} aria-label="Brand">
+          <option value="">All brands</option>
+          {brands.map((b) => <option key={b.brandId} value={b.brandId}>{b.name}</option>)}
+        </select>
+        <select value={city} onChange={(e) => update('city', e.target.value)} aria-label="Shop city">
+          <option value="">All cities</option>
+          {dealers.map((d) => <option key={d.dealerId} value={d.city}>{d.city}</option>)}
         </select>
         <select value={sort} onChange={(e) => update('sort', e.target.value)} aria-label="Sort">
           <option value="latest">Latest</option>

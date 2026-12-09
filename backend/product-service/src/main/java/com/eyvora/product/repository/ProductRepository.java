@@ -45,4 +45,8 @@ public interface ProductRepository extends JpaRepository<Product, Integer>, JpaS
     List<Product> findByDealerIdOrderByPidAsc(Integer dealerId);
 
     long countByDealerId(Integer dealerId);
+
+    long countByDealerIdAndActiveTrue(Integer dealerId);
+
+    long countByDealerIdAndStockLessThanEqual(Integer dealerId, Integer stock);
 }

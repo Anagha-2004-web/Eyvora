@@ -54,7 +54,8 @@ export default function Orders() {
     const v = (s || '').toLowerCase();
     if (['delivered', 'paid'].includes(v)) return 'pill success';
     if (['cancelled', 'failed', 'refunded'].includes(v)) return 'pill danger';
-    if (['shipped', 'processing'].includes(v)) return 'pill';
+    if (['shipped', 'out_for_delivery'].includes(v)) return 'pill accent';
+    if (['processing'].includes(v)) return 'pill';
     return 'pill warn';
   };
 
@@ -79,28 +80,119 @@ export default function Orders() {
               <span className={statusPill(selected.paymentStatus)}>{titleCase(selected.paymentStatus)}</span>
             </div>
           </div>
-          <div className="section" style={{ marginTop: '1rem' }}>
-            <h3 style={{ marginBottom: '.5rem' }}>Items</h3>
-            <div className="table-wrap"><table>
-              <thead><tr><th>Product</th><th>Size</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
-              <tbody>
-                {(selected.items || []).map((it) => (
-                  <tr key={it.itemId || it.productId}>
-                    <td>
-                      <div style={{ display: 'flex', gap: '.75rem', alignItems: 'center' }}>
-                        {it.imageUrl && <img src={it.imageUrl} alt="" style={{ width: 56, height: 56, objectFit: 'contain', border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }} />}
-                        <span>{it.productName}</span>
+          {selected.subOrders?.length > 0 && (
+            <div className="section" style={{ marginTop: '1.25rem' }}>
+              <h3 style={{ marginBottom: '.25rem' }}>Shipments by shop</h3>
+              <p className="muted" style={{ margin: '0 0 .75rem', fontSize: '.9rem' }}>
+                Each shop fulfils and ships its own frames, so your order can arrive in several parcels.
+              </p>
+              <div style={{ display: 'grid', gap: '.9rem' }}>
+                {selected.subOrders.map((leg) => {
+                  const legQty = (leg.items || []).reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+                  return (
+                    <div key={leg.subOrderId} style={{ border: '1px solid var(--border)', borderRadius: 12, padding: '1rem', background: 'var(--surface, #fff)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+                        <div>
+                          <strong>{leg.dealerName || `Shop #${leg.dealerId}`}</strong>
+                          <div className="muted" style={{ fontSize: '.85rem' }}>
+                            {legQty} item{legQty === 1 ? '' : 's'} · {formatCurrency(leg.subtotal)}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span className={statusPill(leg.status)}>{titleCase(leg.status)}</span>
+                          {leg.estimatedDelivery && <span className="pill">ETA {leg.estimatedDelivery}</span>}
+                        </div>
                       </div>
-                    </td>
-                    <td><span className="muted">{it.selectedSize || '—'}</span></td>
-                    <td>{it.quantity}</td>
-                    <td>{formatCurrency(it.pricePerUnit)}</td>
-                    <td>{formatCurrency(it.totalPrice)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table></div>
-          </div>
+
+                      {(leg.courierPartner || leg.trackingNumber) && (
+                        <div className="alert info" style={{ marginTop: '.75rem', marginBottom: 0 }}>
+                          <strong>{leg.courierPartner || 'Courier'}</strong>
+                          {leg.trackingNumber && <> · AWB {leg.trackingNumber}</>}
+                          {leg.trackingUrl && (
+                            <> · <a href={leg.trackingUrl} target="_blank" rel="noreferrer">Track shipment</a></>
+                          )}
+                        </div>
+                      )}
+
+                      {leg.cancellationReason && (
+                        <div className="alert error" style={{ marginTop: '.75rem', marginBottom: 0 }}>
+                          Cancelled: {leg.cancellationReason}
+                        </div>
+                      )}
+
+                      {(leg.items || []).length > 0 && (
+                        <div className="table-wrap" style={{ marginTop: '.75rem' }}>
+                          <table>
+                            <thead><tr><th>Product</th><th>Size</th><th>Qty</th><th>Total</th></tr></thead>
+                            <tbody>
+                              {leg.items.map((it) => (
+                                <tr key={it.itemId || `${leg.subOrderId}-${it.productPid}`}>
+                                  <td>
+                                    <div style={{ display: 'flex', gap: '.6rem', alignItems: 'center' }}>
+                                      {it.imageUrl && <img src={it.imageUrl} alt="" style={{ width: 40, height: 40, objectFit: 'contain', border: '1px solid var(--border)', borderRadius: 6, background: '#fff' }} />}
+                                      <span>{it.productName}</span>
+                                    </div>
+                                  </td>
+                                  <td><span className="muted">{it.selectedSize || '—'}</span></td>
+                                  <td>{it.quantity}</td>
+                                  <td>{formatCurrency(it.totalPrice)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {(leg.events || []).length > 0 && (
+                        <div style={{ marginTop: '.8rem' }}>
+                          <div className="muted" style={{ fontSize: '.78rem', textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: '.35rem' }}>
+                            Tracking timeline
+                          </div>
+                          <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '.3rem' }}>
+                            {leg.events.map((event, index) => (
+                              <li key={`${event.status}-${index}`} style={{ display: 'flex', gap: '.5rem', alignItems: 'baseline', fontSize: '.88rem' }}>
+                                <span style={{ width: 7, height: 7, borderRadius: 999, background: 'var(--primary)', display: 'inline-block', flex: '0 0 auto', transform: 'translateY(-1px)' }} />
+                                <span>
+                                  <strong>{titleCase(event.status)}</strong>
+                                  {event.note ? ` · ${event.note}` : ''}
+                                  <span className="muted"> · {formatDate(event.createdAt)}</span>
+                                </span>
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {!(selected.subOrders?.length > 0) && (
+            <div className="section" style={{ marginTop: '1rem' }}>
+              <h3 style={{ marginBottom: '.5rem' }}>Items</h3>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Product</th><th>Size</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
+                <tbody>
+                  {(selected.items || []).map((it) => (
+                    <tr key={it.itemId || it.productId}>
+                      <td>
+                        <div style={{ display: 'flex', gap: '.75rem', alignItems: 'center' }}>
+                          {it.imageUrl && <img src={it.imageUrl} alt="" style={{ width: 56, height: 56, objectFit: 'contain', border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }} />}
+                          <span>{it.productName}</span>
+                        </div>
+                      </td>
+                      <td><span className="muted">{it.selectedSize || '—'}</span></td>
+                      <td>{it.quantity}</td>
+                      <td>{formatCurrency(it.pricePerUnit)}</td>
+                      <td>{formatCurrency(it.totalPrice)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            </div>
+          )}
           <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', marginTop: '1rem' }}>
             <div><h3 style={{ marginBottom: '.4rem' }}>Shipping</h3><div style={{ whiteSpace: 'pre-wrap' }} className="muted">{selected.shippingAddress}</div></div>
             <div>

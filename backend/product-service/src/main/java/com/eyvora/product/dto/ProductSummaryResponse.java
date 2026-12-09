@@ -7,6 +7,11 @@ public record ProductSummaryResponse(
         String name,
         Integer categoryId,
         String categoryName,
+        Integer brandId,
+        String brandName,
+        Integer dealerId,
+        String dealerName,
+        String dealerCity,
         BigDecimal price,
         BigDecimal compareAtPrice,
         Integer stock,
@@ -18,6 +23,8 @@ public record ProductSummaryResponse(
         boolean inStock,
         String frameShape,
         String frameColor,
-        String frameSize
+        String frameSize,
+        String tryOnAssetUrl,
+        String tryOnStatus
 ) {
 }

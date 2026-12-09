@@ -23,6 +23,7 @@ public record SubOrderResponse(
         LocalDateTime deliveredAt,
         LocalDateTime cancelledAt,
         String cancellationReason,
-        List<OrderItemResponse> items
+        List<OrderItemResponse> items,
+        List<ShipmentEventResponse> events
 ) {
 }

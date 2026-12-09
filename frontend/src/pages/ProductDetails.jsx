@@ -134,6 +134,13 @@ export default function ProductDetails() {
             <div>
               <div className="product-meta">{product.categoryName || 'Eyewear'}</div>
               <h1 className="detail-title">{product.name}</h1>
+              {product.dealerName && (
+                <div className="muted" style={{ marginTop: '.35rem', fontSize: '.92rem' }}>
+                  Sold by <strong style={{ color: 'var(--text)' }}>{product.dealerName}</strong>
+                  {product.dealerCity ? ` · ${product.dealerCity}` : ''}
+                  <span className="pill" style={{ marginLeft: '.5rem' }}>Marketplace seller</span>
+                </div>
+              )}
               <div className="price-row">
                 {priceAvailable
                   ? <span className="price" style={{ fontSize: '1.5rem' }}>{formatCurrency(product.price)}</span>

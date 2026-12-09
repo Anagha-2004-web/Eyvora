@@ -1,7 +1,10 @@
 package com.eyvora.product.service;
 
 import com.eyvora.product.entity.Product;
+import com.eyvora.dealer.entity.Dealer;
 import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 import java.math.BigDecimal;
 import org.springframework.data.jpa.domain.Specification;
 
@@ -29,6 +32,38 @@ public final class ProductSpecifications {
             return null;
         }
         return (root, query, cb) -> cb.equal(root.get("category").get("catId"), categoryId);
+    }
+
+    public static Specification<Product> dealerId(Integer dealerId) {
+        if (dealerId == null) {
+            return null;
+        }
+        return (root, query, cb) -> cb.equal(root.get("dealerId"), dealerId);
+    }
+
+    public static Specification<Product> brandId(Integer brandId) {
+        if (brandId == null) {
+            return null;
+        }
+        return (root, query, cb) -> cb.equal(root.get("brand").get("brandId"), brandId);
+    }
+
+    /**
+     * Filters by the owning shop's city. A subquery is used instead of a join so
+     * a product can never be duplicated by its dealer association.
+     */
+    public static Specification<Product> dealerCity(String city) {
+        if (city == null || city.isBlank()) {
+            return null;
+        }
+        String needle = city.trim().toLowerCase();
+        return (root, query, cb) -> {
+            Subquery<Integer> subquery = query.subquery(Integer.class);
+            Root<Dealer> dealer = subquery.from(Dealer.class);
+            subquery.select(dealer.get("dealerId"))
+                    .where(cb.equal(cb.lower(dealer.get("city")), needle));
+            return root.get("dealerId").in(subquery);
+        };
     }
 
     public static Specification<Product> search(String q) {

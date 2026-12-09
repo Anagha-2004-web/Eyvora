@@ -16,6 +16,7 @@ export default function AdminDashboard() {
   const [users, setUsers] = useState([]);
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [brands, setBrands] = useState([]);
   const [editorProduct, setEditorProduct] = useState(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [error, setError] = useState('');
@@ -42,13 +43,17 @@ export default function AdminDashboard() {
     const { data } = await api.get('/api/admin/categories');
     setCategories(Array.isArray(data) ? data : []);
   };
+  const loadBrands = async () => {
+    const { data } = await api.get('/api/brands');
+    setBrands(Array.isArray(data) ? data : []);
+  };
 
   useEffect(() => {
     let mounted = true;
     async function load() {
       setLoading(true); setError('');
       try {
-        await Promise.all([loadOverview(), loadOrders(), loadUsers(), loadProducts(), loadCategories()]);
+        await Promise.all([loadOverview(), loadOrders(), loadUsers(), loadProducts(), loadCategories(), loadBrands()]);
       } catch (e) { if (mounted) setError(getErrorMessage(e, 'Failed to load admin data.')); }
       finally { if (mounted) setLoading(false); }
     }
@@ -208,12 +213,13 @@ export default function AdminDashboard() {
             <button className="btn btn-primary btn-sm" onClick={() => openEditor(null)}>Add product</button>
           </div>
           <div className="table-wrap"><table>
-            <thead><tr><th>ID</th><th>Name</th><th>Category</th><th>Price</th><th>Stock</th><th>Active</th><th>Actions</th></tr></thead>
+            <thead><tr><th>ID</th><th>Name</th><th>Brand</th><th>Category</th><th>Price</th><th>Stock</th><th>Active</th><th>Actions</th></tr></thead>
             <tbody>
               {products.map((p) => (
                 <tr key={p.pid}>
                   <td>{p.pid}</td>
                   <td style={{ maxWidth: 280 }}>{p.name}</td>
+                  <td>{p.brandName || '-'}</td>
                   <td>{p.categoryName || '-'}</td>
                   <td>{formatCurrency(p.price)}</td>
                   <td>{p.stock}</td>
@@ -224,7 +230,7 @@ export default function AdminDashboard() {
                   </td>
                 </tr>
               ))}
-              {!products.length && <tr><td colSpan="7" className="empty">No products.</td></tr>}
+              {!products.length && <tr><td colSpan="8" className="empty">No products.</td></tr>}
             </tbody>
           </table></div>
         </div>
@@ -234,6 +240,7 @@ export default function AdminDashboard() {
         <AdminProductEditor
           product={editorProduct}
           categories={categories}
+          brands={brands}
           onClose={closeEditor}
           onSaved={onProductSaved}
         />

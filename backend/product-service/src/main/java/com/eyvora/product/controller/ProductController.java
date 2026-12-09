@@ -26,6 +26,8 @@ public class ProductController {
     public PageResponse<ProductSummaryResponse> list(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) Integer categoryId,
+            @RequestParam(required = false) Integer brandId,
+            @RequestParam(required = false) String city,
             @RequestParam(required = false) BigDecimal minPrice,
             @RequestParam(required = false) BigDecimal maxPrice,
             @RequestParam(required = false) Boolean inStock,
@@ -37,7 +39,8 @@ public class ProductController {
             @RequestParam(defaultValue = "12") int size,
             @RequestParam(required = false) String sort
     ) {
-        return products.list(q, categoryId, minPrice, maxPrice, inStock, featured, gender, shape, frameSize, true, page, size, sort);
+        return products.list(q, categoryId, brandId, city, minPrice, maxPrice, inStock, featured,
+                gender, shape, frameSize, true, page, size, sort);
     }
 
     @GetMapping("/featured")

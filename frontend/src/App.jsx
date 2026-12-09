@@ -14,6 +14,8 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import AdminDashboard from './pages/AdminDashboard';
 import AdminLogin from './pages/AdminLogin';
+import DealerDashboard from './pages/DealerDashboard';
+import DealerLogin from './pages/DealerLogin';
 
 export default function App() {
   return (
@@ -33,6 +35,8 @@ export default function App() {
         <Route path="profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
         <Route path="admin/login" element={<AdminLogin />} />
         <Route path="admin" element={<ProtectedRoute admin><AdminDashboard /></ProtectedRoute>} />
+        <Route path="dealer/login" element={<DealerLogin />} />
+        <Route path="dealer" element={<ProtectedRoute dealer><DealerDashboard /></ProtectedRoute>} />
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

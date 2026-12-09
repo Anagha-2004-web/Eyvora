@@ -13,7 +13,7 @@ function initials(name) {
 }
 
 export default function Layout() {
-  const { isAuthenticated, isAdmin, user, logout } = useAuth();
+  const { isAuthenticated, isAdmin, isDealer, user, logout } = useAuth();
   const { count } = useCart();
 
   return (
@@ -40,6 +40,7 @@ export default function Layout() {
             {isAuthenticated && <NavLink to="/orders">Orders</NavLink>}
             {isAuthenticated && <NavLink to="/profile">Profile</NavLink>}
             {isAdmin && <NavLink to="/admin">Admin</NavLink>}
+            {isDealer && <NavLink to="/dealer">Dealer</NavLink>}
           </nav>
           <div className="nav-actions">
             {isAuthenticated ? (
@@ -100,6 +101,7 @@ export default function Layout() {
               <span>hello@eyvora.local</span>
               <span>Mon–Sat, 10am–7pm IST</span>
               <Link to="/admin/login">Staff login</Link>
+              <Link to="/dealer/login">Dealer login</Link>
             </div>
           </div>
         </div>

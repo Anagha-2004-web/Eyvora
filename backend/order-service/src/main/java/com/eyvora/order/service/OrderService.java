@@ -529,7 +529,8 @@ public class OrderService {
                         subOrder.getDeliveredAt(),
                         subOrder.getCancelledAt(),
                         subOrder.getCancellationReason(),
-                        legItems
+                        legItems,
+                        shipmentEvents.timeline(subOrder.getSubOrderId())
                 ));
             }
         }

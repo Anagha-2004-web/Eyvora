@@ -49,7 +49,8 @@ public class AdminProductController {
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String sort
     ) {
-        return products.list(q, categoryId, minPrice, maxPrice, inStock, featured, null, null, null, active, page, size, sort);
+        return products.list(q, categoryId, null, null, minPrice, maxPrice, inStock, featured,
+                null, null, null, active, page, size, sort);
     }
 
     @GetMapping("/{pid}")
