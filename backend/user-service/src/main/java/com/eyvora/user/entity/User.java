@@ -39,7 +39,7 @@ public class User {
     private String passwordHash;
 
     @Column(name = "role", length = 20)
-    private String role = Roles.USER;
+    private String role = Roles.CUSTOMER;
 
     @Column(name = "is_active")
     private Boolean active = true;
@@ -53,6 +53,6 @@ public class User {
     private LocalDateTime updatedAt;
 
     public boolean isAdmin() {
-        return Roles.ADMIN.equalsIgnoreCase(role);
+        return Roles.isAdmin(role);
     }
 }

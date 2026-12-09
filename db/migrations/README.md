@@ -36,8 +36,17 @@ No table is recreated. The original `eyvora db.sql` is a **full dump with `DROP 
 | 8 | `V8__product_images.sql` | Yes - required by the gallery/admin editor |
 | 9 | `V9__prescriptions.sql` | Yes - saved lens powers + order snapshot |
 | 10 | `V10__email_notifications.sql` | Yes - email audit + duplicate prevention |
+| 11 | `V11__frame_size_selection.sql` | Yes - per-item frame size |
+| 12 | `V12__dealers_and_roles.sql` | Yes - marketplace roles + `dealers` table |
+| 13 | `V13__brands.sql` | Yes - brand catalogue + seed brands |
+| 14 | `V14__products_marketplace.sql` | Yes - dealer/brand/try-on columns + optimistic lock |
+| 15 | `V15__sub_orders.sql` | Yes - per-dealer split orders |
+| 16 | `V16__order_items_sub_order.sql` | Yes - item → sub-order link + snapshots |
+| 17 | `V17__shipment_events.sql` | Yes - shipment timeline |
 
 `V5` and `V8` may be run before or after the others; `V6`, `V7`, `V9` and `V10` are independent. Run V1-V4 in order. `V8` never changes the primary `products.image_url`; it is required by the current backend's admin gallery and schema guard. `V9` only adds the `user_prescriptions` table and one nullable column on `orders`. `V10` only adds the `email_notifications` table.
+
+**Marketplace migrations (V12-V17)** are additive and must be applied in order. V12 also rewrites existing role values in place (`user` → `customer`, `admin` → `super_admin`); the legacy values stay in the enum so old rows and sessions keep working. The demo shops themselves are not SQL seed data: `DemoMarketplaceBootstrap` creates them with BCrypt passwords on first backend start (gated by `DEMO_SEED_MARKETPLACE`, default `true`).
 
 ---
 

@@ -79,19 +79,23 @@ export function AuthProvider({ children }) {
     return data;
   };
 
-  const value = useMemo(() => ({
-    token,
-    user,
-    loading,
-    isAuthenticated: !!token && !!user,
-    isAdmin: (user?.role || '').toLowerCase() === 'admin',
-    login,
-    register,
-    logout,
-    refreshMe,
-    setUser,
-    getErrorMessage,
-  }), [token, user, loading]);
+  const value = useMemo(() => {
+    const role = (user?.role || '').toLowerCase();
+    return {
+      token,
+      user,
+      loading,
+      isAuthenticated: !!token && !!user,
+      isAdmin: role === 'admin' || role === 'super_admin',
+      isDealer: role === 'dealer' || role === 'seller',
+      login,
+      register,
+      logout,
+      refreshMe,
+      setUser,
+      getErrorMessage,
+    };
+  }, [token, user, loading]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

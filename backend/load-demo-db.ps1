@@ -3,7 +3,7 @@
 #
 # Idempotent: it only does the work that is still missing.
 #   1. imports "eyvora db.sql" when the eyvora schema is absent
-#   2. applies the additive migrations V1..V11 that are not present yet
+#   2. applies the additive migrations V1..V17 that are not present yet
 #   3. applies demo prices (only rows still at 0/0), restored image URLs
 #      and the featured-frame curation
 #
@@ -95,7 +95,13 @@ try {
         @{ File = 'V8__product_images.sql';         Done = { (Table-Exists 'product_images') -eq '1' } },
         @{ File = 'V9__prescriptions.sql';          Done = { ((Table-Exists 'user_prescriptions') -eq '1') -and ((Column-Count 'orders' @('prescription_snapshot')) -eq '1') } },
         @{ File = 'V10__email_notifications.sql';   Done = { (Table-Exists 'email_notifications') -eq '1' } },
-        @{ File = 'V11__frame_size_selection.sql';  Done = { ((Column-Count 'cart' @('selected_size')) -eq '1') -and ((Column-Count 'order_items' @('selected_size')) -eq '1') } }
+        @{ File = 'V11__frame_size_selection.sql';  Done = { ((Column-Count 'cart' @('selected_size')) -eq '1') -and ((Column-Count 'order_items' @('selected_size')) -eq '1') } },
+        @{ File = 'V12__dealers_and_roles.sql';     Done = { ((Table-Exists 'dealers') -eq '1') -and ((Invoke-Sql "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = '$db' AND table_name = 'users' AND column_name = 'role' AND column_type LIKE '%super_admin%';" '') -eq '1') } },
+        @{ File = 'V13__brands.sql';                Done = { ((Table-Exists 'brands') -eq '1') -and ((Invoke-Sql 'SELECT COUNT(*) FROM brands;') -ge '6') } },
+        @{ File = 'V14__products_marketplace.sql';  Done = { (Column-Count 'products' @('dealer_id','brand_id','tryon_asset_url','tryon_status','row_version')) -eq '5' } },
+        @{ File = 'V15__sub_orders.sql';            Done = { ((Table-Exists 'sub_orders') -eq '1') -and ((Column-Count 'orders' @('subtotal_amount','platform_fee')) -eq '2') } },
+        @{ File = 'V16__order_items_sub_order.sql'; Done = { (Column-Count 'order_items' @('sub_order_id','dealer_id','brand_name','product_name_snapshot','image_url_snapshot')) -eq '5' } },
+        @{ File = 'V17__shipment_events.sql';       Done = { (Table-Exists 'shipment_events') -eq '1' } }
     )
 
     foreach ($step in $steps) {

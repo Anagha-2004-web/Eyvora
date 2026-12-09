@@ -13,6 +13,7 @@ import jakarta.persistence.OneToMany;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -45,6 +46,14 @@ public class Product {
     @JoinColumn(name = "category_id")
     private Category category;
 
+    /** Owning shop. Null means the legacy single-seller catalogue. */
+    @Column(name = "dealer_id")
+    private Integer dealerId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "brand_id")
+    private Brand brand;
+
     @Column(name = "price", nullable = false, precision = 10, scale = 2)
     private BigDecimal price = BigDecimal.ZERO;
 
@@ -56,6 +65,13 @@ public class Product {
 
     @Column(name = "image_url", length = 255)
     private String imageUrl;
+
+    @Column(name = "tryon_asset_url", length = 500)
+    private String tryOnAssetUrl;
+
+    /** missing | pending_review | approved | rejected */
+    @Column(name = "tryon_status", length = 20)
+    private String tryOnStatus = "missing";
 
     @Column(name = "seller_uid")
     private Integer sellerUid;
@@ -73,6 +89,10 @@ public class Product {
     @OrderBy("sortOrder ASC, imageId ASC")
     private List<ProductImage> images = new ArrayList<>();
 
+    @Version
+    @Column(name = "row_version")
+    private Integer rowVersion;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
@@ -87,6 +107,14 @@ public class Product {
 
     public String getCategoryName() {
         return category == null ? null : category.getName();
+    }
+
+    public Integer getBrandId() {
+        return brand == null ? null : brand.getBrandId();
+    }
+
+    public String getBrandName() {
+        return brand == null ? null : brand.getName();
     }
 
     public boolean isPurchasable() {

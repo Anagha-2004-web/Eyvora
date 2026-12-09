@@ -59,6 +59,18 @@ public class SchemaGuard implements ApplicationRunner {
             requireColumn(meta, catalog, "orders", "payment_status", missing, "V4__orders_extensions.sql");
             requireColumn(meta, catalog, "orders", "prescription_snapshot", missing, "V9__prescriptions.sql");
 
+            // Marketplace migrations (see docs/MULTI-VENDOR.md)
+            requireTable(meta, catalog, "dealers", missing, "V12__dealers_and_roles.sql");
+            requireTable(meta, catalog, "brands", missing, "V13__brands.sql");
+            requireColumn(meta, catalog, "products", "dealer_id", missing, "V14__products_marketplace.sql");
+            requireColumn(meta, catalog, "products", "brand_id", missing, "V14__products_marketplace.sql");
+            requireColumn(meta, catalog, "products", "tryon_asset_url", missing, "V14__products_marketplace.sql");
+            requireColumn(meta, catalog, "products", "row_version", missing, "V14__products_marketplace.sql");
+            requireColumn(meta, catalog, "orders", "subtotal_amount", missing, "V15__sub_orders.sql");
+            requireTable(meta, catalog, "sub_orders", missing, "V15__sub_orders.sql");
+            requireColumn(meta, catalog, "order_items", "sub_order_id", missing, "V16__order_items_sub_order.sql");
+            requireTable(meta, catalog, "shipment_events", missing, "V17__shipment_events.sql");
+
             if (!missing.isEmpty()) {
                 String message = "Database schema is missing required objects. Apply additive migrations before starting the app: "
                         + String.join("; ", missing)

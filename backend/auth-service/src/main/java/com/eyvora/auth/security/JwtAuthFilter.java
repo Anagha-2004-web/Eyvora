@@ -1,7 +1,6 @@
 package com.eyvora.auth.security;
 
 import com.eyvora.common.security.AuthUser;
-import com.eyvora.common.security.Roles;
 import com.eyvora.user.entity.User;
 import com.eyvora.user.repository.UserRepository;
 import io.jsonwebtoken.Claims;
@@ -40,9 +39,10 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                     Integer uid = claims.get("uid", Number.class).intValue();
                     User user = users.findById(uid).orElse(null);
                     if (user != null && Boolean.TRUE.equals(user.getActive())) {
-                        List<SimpleGrantedAuthority> authorities = List.of(
-                                new SimpleGrantedAuthority(Roles.authority(user.getRole())));
                         AuthUser principal = new AuthUser(user.getUid(), user.getEmail(), user.getRole());
+                        List<SimpleGrantedAuthority> authorities = principal.authorities().stream()
+                                .map(SimpleGrantedAuthority::new)
+                                .toList();
                         UsernamePasswordAuthenticationToken authentication =
                                 new UsernamePasswordAuthenticationToken(principal, null, authorities);
                         SecurityContextHolder.getContext().setAuthentication(authentication);

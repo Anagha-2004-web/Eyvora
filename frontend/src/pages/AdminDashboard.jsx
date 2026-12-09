@@ -5,6 +5,8 @@ import AdminProductEditor from '../components/AdminProductEditor';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate, titleCase } from '../utils/format';
 
+const isAdminRole = (role) => ['admin', 'super_admin'].includes(String(role || '').toLowerCase());
+
 export default function AdminDashboard() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -107,7 +109,7 @@ export default function AdminDashboard() {
   };
 
   const toggleUser = async (u) => {
-    if (u.role === 'admin') { setError('Admin status cannot be changed here.'); return; }
+    if (isAdminRole(u.role)) { setError('Admin status cannot be changed here.'); return; }
     setMsg(''); setError('');
     try {
       await api.patch(`/api/admin/users/${u.uid}/status`, { active: !u.active });
@@ -245,7 +247,7 @@ export default function AdminDashboard() {
               <tr key={u.uid}>
                 <td>{u.uid}</td><td>{u.name}</td><td>{u.email}</td><td>{u.phoneNumber}</td>
                 <td>{u.role}</td><td>{u.active ? 'Yes' : 'No'}</td>
-                <td>{u.role !== 'admin' && <button className="btn btn-secondary btn-sm" onClick={() => toggleUser(u)}>{u.active ? 'Deactivate' : 'Activate'}</button>}</td>
+                <td>{!isAdminRole(u.role) && <button className="btn btn-secondary btn-sm" onClick={() => toggleUser(u)}>{u.active ? 'Deactivate' : 'Activate'}</button>}</td>
               </tr>
             ))}
             {!users.length && <tr><td colSpan="7" className="empty">No users.</td></tr>}

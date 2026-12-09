@@ -52,7 +52,7 @@ public class UserService {
         user.setPhoneNumber(normalizedPhone);
         user.setEmail(normalizedEmail);
         user.setPasswordHash(passwordEncoder.encode(rawPassword));
-        user.setRole(Roles.USER);
+        user.setRole(Roles.CUSTOMER);
         user.setActive(true);
         return users.save(user);
     }
@@ -137,7 +137,7 @@ public class UserService {
             throw ApiException.conflict("You cannot deactivate your own account.");
         }
         User user = require(uid);
-        if (!active && user.isAdmin() && users.countByRoleIgnoreCase(Roles.ADMIN) <= 1) {
+        if (!active && user.isAdmin() && users.countByRoles(Roles.ADMIN_ROLES) <= 1) {
             throw ApiException.conflict("At least one active administrator must remain.");
         }
         user.setActive(active);
@@ -147,16 +147,18 @@ public class UserService {
     @Transactional
     public UserResponse setRole(Integer uid, String role) {
         User actor = require(CurrentUser.uid());
-        String normalized = role.toLowerCase(Locale.ROOT);
-        if (!normalized.equals(Roles.USER) && !normalized.equals(Roles.ADMIN) && !normalized.equals(Roles.SELLER)) {
+        String normalized = Roles.canonical(role);
+        if (!Roles.CUSTOMER.equals(normalized)
+                && !Roles.DEALER.equals(normalized)
+                && !Roles.SUPER_ADMIN.equals(normalized)) {
             throw ApiException.badRequest("Invalid role.");
         }
         User user = require(uid);
         if (actor.getUid().equals(uid) && !normalized.equalsIgnoreCase(user.getRole())) {
             throw ApiException.conflict("You cannot change your own role.");
         }
-        if (user.isAdmin() && !normalized.equals(Roles.ADMIN)
-                && users.countByRoleIgnoreCase(Roles.ADMIN) <= 1) {
+        if (user.isAdmin() && !Roles.SUPER_ADMIN.equals(normalized)
+                && users.countByRoles(Roles.ADMIN_ROLES) <= 1) {
             throw ApiException.conflict("At least one administrator must remain.");
         }
         user.setRole(normalized);

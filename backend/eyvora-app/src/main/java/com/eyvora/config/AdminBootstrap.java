@@ -43,7 +43,7 @@ public class AdminBootstrap implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        long admins = users.countByRoleIgnoreCase(Roles.ADMIN);
+        long admins = users.countByRoles(Roles.ADMIN_ROLES);
         if (admins > 0) {
             return;
         }
@@ -60,7 +60,7 @@ public class AdminBootstrap implements ApplicationRunner {
 
         if (users.existsByEmailIgnoreCase(email)) {
             User existing = users.findByEmailIgnoreCase(email).orElseThrow();
-            existing.setRole(Roles.ADMIN);
+            existing.setRole(Roles.SUPER_ADMIN);
             existing.setActive(true);
             if (existing.getPasswordHash() == null || existing.getPasswordHash().isBlank()) {
                 existing.setPasswordHash(passwordEncoder.encode(adminPassword));
@@ -83,7 +83,7 @@ public class AdminBootstrap implements ApplicationRunner {
         admin.setEmail(email);
         admin.setPhoneNumber(candidatePhone);
         admin.setPasswordHash(passwordEncoder.encode(adminPassword));
-        admin.setRole(Roles.ADMIN);
+        admin.setRole(Roles.SUPER_ADMIN);
         admin.setActive(true);
         users.save(admin);
         log.info("Bootstrapped initial admin account for '{}'.", email);

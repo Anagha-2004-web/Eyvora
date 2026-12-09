@@ -1,6 +1,7 @@
 package com.eyvora.user.repository;
 
 import com.eyvora.user.entity.User;
+import java.util.Collection;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -21,6 +22,9 @@ public interface UserRepository extends JpaRepository<User, Integer> {
     boolean existsByPhoneNumber(String phoneNumber);
 
     long countByRoleIgnoreCase(String role);
+
+    @Query("select count(u) from User u where lower(u.role) in :roles")
+    long countByRoles(@Param("roles") Collection<String> roles);
 
     @Query("""
             select u from User u

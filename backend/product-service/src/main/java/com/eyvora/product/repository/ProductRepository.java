@@ -41,4 +41,8 @@ public interface ProductRepository extends JpaRepository<Product, Integer>, JpaS
     List<Product> findByActiveTrueAndFeaturedTrueOrderByUpdatedAtDesc();
 
     long countByCategory_CatId(Integer catId);
+
+    List<Product> findByDealerIdOrderByPidAsc(Integer dealerId);
+
+    long countByDealerId(Integer dealerId);
 }

@@ -84,5 +84,10 @@ app:
     admin-password: ${ADMIN_PASSWORD:}
     admin-name: ${ADMIN_NAME:Eyvora Admin}
     admin-phone: ${ADMIN_PHONE:}
+  demo:
+    marketplace:
+      # Seeds three approved demo shops and assigns the catalogue on first run.
+      # Idempotent: skipped once any dealer exists.
+      enabled: ${DEMO_SEED_MARKETPLACE:true}
   schema:
     validate-on-startup: ${SCHEMA_VALIDATE_ON_STARTUP:true}

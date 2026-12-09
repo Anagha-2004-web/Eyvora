@@ -35,7 +35,7 @@ export default function AdminLogin() {
     try {
       const data = await login(form);
       const role = String(data?.user?.role || '').toLowerCase();
-      if (role !== 'admin') {
+      if (role !== 'admin' && role !== 'super_admin') {
         await logout();
         setError('That account is not an administrator. Use the store login instead.');
         return;
