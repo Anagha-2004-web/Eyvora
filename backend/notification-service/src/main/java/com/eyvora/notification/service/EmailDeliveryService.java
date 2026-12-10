@@ -39,10 +39,6 @@ public class EmailDeliveryService {
     @Async("emailTaskExecutor")
     public void deliver(String type, String dedupeKey, Integer userUid, Integer orderId,
                         String recipient, String subject, String html) {
-        if (!settings.isEnabled()) {
-            log.debug("Mail is disabled; skipping {} notification.", type);
-            return;
-        }
         String to = recipient == null ? "" : recipient.trim();
         if (!looksLikeEmail(to)) {
             log.warn("Skipping {} notification: recipient address is missing or invalid.", type);
@@ -55,6 +51,8 @@ public class EmailDeliveryService {
         record.setUserUid(userUid);
         record.setOrderId(orderId);
         record.setRecipient(truncate(to, 254));
+        record.setSubject(truncate(subject, 200));
+        record.setBodyHtml(html);
         record.setStatus(EmailNotification.STATUS_PENDING);
         record.setAttempts(1);
         try {
@@ -64,6 +62,14 @@ public class EmailDeliveryService {
             return;
         } catch (Exception e) {
             log.warn("Could not record {} notification: {}", type, safeMessage(e));
+            return;
+        }
+
+        if (!settings.isEnabled()) {
+            // Demo mode: keep the fully rendered email so a super admin can
+            // inspect every message from the Email Outbox even with no SMTP.
+            finish(record, EmailNotification.STATUS_PREVIEW, "Mail is disabled; stored for admin preview.");
+            log.debug("Mail is disabled; stored {} notification as a preview.", type);
             return;
         }
 

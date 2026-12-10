@@ -1,6 +1,7 @@
 package com.eyvora.product.service;
 
 import com.eyvora.product.entity.Product;
+import com.eyvora.dealer.DealerStatus;
 import com.eyvora.dealer.entity.Dealer;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Root;
@@ -63,6 +64,20 @@ public final class ProductSpecifications {
             subquery.select(dealer.get("dealerId"))
                     .where(cb.equal(cb.lower(dealer.get("city")), needle));
             return root.get("dealerId").in(subquery);
+        };
+    }
+
+    /**
+     * Hides listings owned by a dealer that is not approved (pending,
+     * rejected or suspended). Legacy products with no dealer stay visible.
+     */
+    public static Specification<Product> liveSeller() {
+        return (root, query, cb) -> {
+            Subquery<Integer> subquery = query.subquery(Integer.class);
+            Root<Dealer> dealer = subquery.from(Dealer.class);
+            subquery.select(dealer.get("dealerId"))
+                    .where(cb.equal(dealer.get("approvalStatus"), DealerStatus.APPROVED));
+            return cb.or(cb.isNull(root.get("dealerId")), root.get("dealerId").in(subquery));
         };
     }
 

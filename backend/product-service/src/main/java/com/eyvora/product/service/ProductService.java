@@ -74,6 +74,7 @@ public class ProductService {
         int safeSize = Math.min(Math.max(size, 1), 100);
         Sort sortBy = parseSort(sort);
         Specification<Product> spec = Specification.where(ProductSpecifications.active(activeOnly))
+                .and(Boolean.TRUE.equals(activeOnly) ? ProductSpecifications.liveSeller() : null)
                 .and(ProductSpecifications.categoryId(categoryId))
                 .and(ProductSpecifications.brandId(brandId))
                 .and(ProductSpecifications.dealerCity(city))
@@ -95,7 +96,13 @@ public class ProductService {
     public ProductResponse getPublic(Integer pid) {
         Product product = products.findActiveDetailByPid(pid)
                 .orElseThrow(() -> ApiException.notFound("Product not found."));
-        return toDetail(product);
+        if (product.getDealerId() != null) {
+            Dealer dealer = dealerOf(product.getDealerId());
+            if (dealer == null || !dealer.isApproved()) {
+                throw ApiException.notFound("Product not found.");
+            }
+        }
+        return toDetail(product, product.getDealerId() == null ? null : dealerOf(product.getDealerId()));
     }
 
     @Transactional(readOnly = true)
@@ -108,10 +115,14 @@ public class ProductService {
     @Transactional(readOnly = true)
     public List<ProductSummaryResponse> featured(int limit) {
         int safeLimit = Math.min(Math.max(limit, 1), 24);
-        List<Product> top = products.findByActiveTrueAndFeaturedTrueOrderByUpdatedAtDesc().stream()
+        List<Product> candidates = products.findByActiveTrueAndFeaturedTrueOrderByUpdatedAtDesc();
+        Map<Integer, Dealer> dealerMap = dealersByIds(candidates);
+        List<Product> top = candidates.stream()
+                .filter(product -> product.getDealerId() == null
+                        || (dealerMap.get(product.getDealerId()) != null
+                            && dealerMap.get(product.getDealerId()).isApproved()))
                 .limit(safeLimit)
                 .toList();
-        Map<Integer, Dealer> dealerMap = dealersByIds(top);
         return top.stream()
                 .map(product -> toSummary(product, dealerMap.get(product.getDealerId())))
                 .toList();

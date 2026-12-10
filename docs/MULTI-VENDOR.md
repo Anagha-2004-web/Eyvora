@@ -45,6 +45,7 @@ Disable the seed with `DEMO_SEED_MARKETPLACE=false`.
 | `V15__sub_orders.sql` | `orders.subtotal_amount` / `platform_fee`, `sub_orders` |
 | `V16__order_items_sub_order.sql` | `order_items.sub_order_id`, `dealer_id`, name/brand/image snapshots |
 | `V17__shipment_events.sql` | Per-sub-order status timeline |
+| `V18__email_outbox.sql` | `email_notifications.subject` / `body_html` + sample preview rows |
 
 `SchemaGuard` fails startup if any of these objects are missing, so migrations
 and code always ship together. `backend/load-demo-db.ps1` applies them with
@@ -97,6 +98,21 @@ resolved from the process working directory) and served read-only at
 `http://localhost:8080`). Uploads are marked `pending_review` until a super
 admin approves them.
 
+## Super-admin marketplace API
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/admin/dealers?status=&q=&page=&size=` | Dealer queue; `q` matches shop, city or contact email |
+| `PATCH /api/admin/dealers/{dealerId}/approval` | `{ "status": "approved" \| "rejected" \| "suspended" \| "pending", "reason": "..." }` |
+| `GET /api/admin/emails?status=&type=&page=&size=` | Email outbox list (no bodies) |
+| `GET /api/admin/emails/{notificationId}` | One stored email including the rendered HTML |
+
+Rejecting or suspending a shop writes a reason, hides every listing owned by
+that dealer from the storefront (`liveSeller` filter) and blocks the dealer's
+fulfilment APIs until it is approved again. `GET /api/admin/dashboard` now also
+returns dealer counts, marketplace GMV, commission earned, try-ons awaiting
+review and the top five dealers.
+
 ## Storefront and customer experience
 
 | Feature | Implementation |
@@ -105,6 +121,7 @@ admin approves them.
 | Brand filter | `GET /api/products?brandId={id}` (brand list at `GET /api/brands`) |
 | City filter | `GET /api/products?city=Mumbai`; the dropdown is built from `GET /api/dealers` |
 | Shop directory | `GET /api/dealers` returns approved shops only (no GSTIN or phone) |
+| Live seller only | Products from pending, rejected or suspended shops are hidden from lists, featured picks and public detail pages |
 | Split tracking | `GET /api/orders/{id}` returns `subOrders[]` with per-shop status, courier, AWB, ETA, tracking URL, items and `events[]` |
 
 The customer order page renders one shipment card per shop, so a mixed cart
@@ -128,7 +145,7 @@ without sub-orders still fall back to the flat item table.
 | 2 | Sub-order entity, checkout splitting, dealer-scoped order API | **Done** |
 | 3 | Dealer dashboard: inventory CRUD, try-on upload, fulfilment | **Done** |
 | 4 | Storefront "Sold by", brand/city filters, split-shipment tracking | **Done** |
-| 5 | Super-admin approval queue, analytics, email outbox | Next |
+| 5 | Super-admin approval queue, analytics, email outbox | **Done** |
 
 ## Demo script
 
@@ -143,4 +160,10 @@ without sub-orders still fall back to the flat item table.
    listings; each card shows "Sold by Lens Loft".
 5. Dealer adds a frame and uploads a try-on cut-out -> it appears in inventory
    as "In review" and becomes available to virtual try-on after approval.
-6. Super admin sees commission earned, the dealer queue and the email outbox.
+6. Super admin opens **Dealers** -> approve/suspend a shop and watch its
+   listings disappear from the storefront.
+7. Super admin opens **Email outbox** -> preview the stored customer
+   confirmation, dealer alert and shipment email, including the sample rows
+   seeded by V18.
+8. Super admin **Overview** -> marketplace GMV, commission earned, pending
+   try-ons and the top-dealer table.

@@ -14,6 +14,7 @@ public record DealerProfileResponse(
         String contactEmail,
         String phone,
         String gstNumber,
-        long productCount
+        long productCount,
+        String rejectionReason
 ) {
 }

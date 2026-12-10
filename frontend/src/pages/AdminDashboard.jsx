@@ -17,6 +17,9 @@ export default function AdminDashboard() {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [brands, setBrands] = useState([]);
+  const [dealers, setDealers] = useState([]);
+  const [emails, setEmails] = useState([]);
+  const [emailPreview, setEmailPreview] = useState(null);
   const [editorProduct, setEditorProduct] = useState(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [error, setError] = useState('');
@@ -47,13 +50,21 @@ export default function AdminDashboard() {
     const { data } = await api.get('/api/brands');
     setBrands(Array.isArray(data) ? data : []);
   };
+  const loadDealers = async () => {
+    const { data } = await api.get('/api/admin/dealers?size=50');
+    setDealers(data?.content || []);
+  };
+  const loadEmails = async () => {
+    const { data } = await api.get('/api/admin/emails?size=50');
+    setEmails(data?.content || []);
+  };
 
   useEffect(() => {
     let mounted = true;
     async function load() {
       setLoading(true); setError('');
       try {
-        await Promise.all([loadOverview(), loadOrders(), loadUsers(), loadProducts(), loadCategories(), loadBrands()]);
+        await Promise.all([loadOverview(), loadOrders(), loadUsers(), loadProducts(), loadCategories(), loadBrands(), loadDealers(), loadEmails()]);
       } catch (e) { if (mounted) setError(getErrorMessage(e, 'Failed to load admin data.')); }
       finally { if (mounted) setLoading(false); }
     }
@@ -123,9 +134,39 @@ export default function AdminDashboard() {
     } catch (e) { setError(getErrorMessage(e)); }
   };
 
+  const updateDealer = async (dealer, status) => {
+    setMsg(''); setError('');
+    let reason = '';
+    if (status === 'rejected' || status === 'suspended') {
+      const label = status === 'rejected' ? 'rejecting' : 'suspending';
+      reason = window.prompt(`Reason for ${label} ${dealer.shopName}:`, '') || '';
+      if (!reason.trim()) { setError('A reason is required.'); return; }
+    }
+    try {
+      await api.patch(`/api/admin/dealers/${dealer.dealerId}/approval`, { status, reason });
+      setMsg(`${dealer.shopName} is now ${status}.`);
+      await Promise.all([loadDealers(), loadOverview()]);
+    } catch (e) { setError(getErrorMessage(e)); }
+  };
+
+  const openEmail = async (email) => {
+    setError('');
+    try {
+      const { data } = await api.get(`/api/admin/emails/${email.notificationId}`);
+      setEmailPreview(data);
+    } catch (e) { setError(getErrorMessage(e, 'Could not load the email.')); }
+  };
+
   if (loading) return <div className="spinner" />;
 
-  const tabs = [['overview','Overview'],['orders','Orders'],['products','Products'],['users','Users']];
+  const tabs = [['overview','Overview'],['orders','Orders'],['products','Products'],['dealers','Dealers'],['emails','Email outbox'],['users','Users']];
+
+  const dealerStatusClass = (status) => {
+    const v = String(status || '').toLowerCase();
+    if (v === 'approved') return 'pill success';
+    if (v === 'rejected' || v === 'suspended') return 'pill danger';
+    return 'pill warn';
+  };
 
   return (
     <div>
@@ -159,20 +200,56 @@ export default function AdminDashboard() {
       </div>
 
       {tab === 'overview' && stats && (
-        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
-          {[
-            ['Total products', stats.totalProducts], ['Active products', stats.activeProducts],
-            ['Total users', stats.totalUsers], ['Total orders', stats.totalOrders],
-            ['Pending', stats.pendingOrders], ['Processing', stats.processingOrders],
-            ['Shipped', stats.shippedOrders], ['Delivered', stats.deliveredOrders],
-            ['Cancelled', stats.cancelledOrders], ['Paid revenue', formatCurrency(stats.paidRevenue)],
-          ].map(([label, value]) => (
-            <div key={label} className="card"><div className="card-body">
-              <div className="muted" style={{ fontSize: '.9rem' }}>{label}</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 700, marginTop: '.2rem' }}>{value ?? 0}</div>
-            </div></div>
-          ))}
-        </div>
+        <>
+          <h3 style={{ marginTop: 0 }}>Marketplace</h3>
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', marginBottom: '1.25rem' }}>
+            {[
+              ['Dealers', stats.totalDealers], ['Approved shops', stats.approvedDealers],
+              ['Pending approval', stats.pendingDealers], ['Suspended', stats.suspendedDealers],
+              ['Marketplace GMV', formatCurrency(stats.marketplaceGmv)],
+              ['Commission earned', formatCurrency(stats.commissionEarned)],
+              ['Try-ons in review', stats.pendingTryOns],
+            ].map(([label, value]) => (
+              <div key={label} className="card"><div className="card-body">
+                <div className="muted" style={{ fontSize: '.9rem' }}>{label}</div>
+                <div style={{ fontSize: '1.5rem', fontWeight: 700, marginTop: '.2rem' }}>{value ?? 0}</div>
+              </div></div>
+            ))}
+          </div>
+
+          <h3>Top dealers</h3>
+          <div className="card" style={{ marginBottom: '1.5rem' }}><div className="table-wrap"><table>
+            <thead><tr><th>Shop</th><th>City</th><th>Shipments</th><th>Gross sales</th><th>Commission</th></tr></thead>
+            <tbody>
+              {(stats.topDealers || []).map((d) => (
+                <tr key={d.dealerId}>
+                  <td><strong>{d.shopName}</strong></td>
+                  <td>{d.city || '—'}</td>
+                  <td>{d.subOrders}</td>
+                  <td>{formatCurrency(d.grossSales)}</td>
+                  <td>{formatCurrency(d.commission)}</td>
+                </tr>
+              ))}
+              {!(stats.topDealers || []).length && <tr><td colSpan="5" className="empty">No dealer sales yet.</td></tr>}
+            </tbody>
+          </table></div></div>
+
+          <h3>Orders</h3>
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
+            {[
+              ['Total products', stats.totalProducts], ['Active products', stats.activeProducts],
+              ['Total users', stats.totalUsers], ['Total orders', stats.totalOrders],
+              ['Pending', stats.pendingOrders], ['Processing', stats.processingOrders],
+              ['Shipped', stats.shippedOrders], ['Delivered', stats.deliveredOrders],
+              ['Cancelled', stats.cancelledOrders], ['Paid revenue', formatCurrency(stats.paidRevenue)],
+            ].map(([label, value]) => (
+              <div key={label} className="card"><div className="card-body">
+                <div className="muted" style={{ fontSize: '.9rem' }}>{label}</div>
+                <div style={{ fontSize: '1.5rem', fontWeight: 700, marginTop: '.2rem' }}>{value ?? 0}</div>
+              </div></div>
+            ))}
+          </div>
+        </>
       )}
 
       {tab === 'orders' && (
@@ -244,6 +321,113 @@ export default function AdminDashboard() {
           onClose={closeEditor}
           onSaved={onProductSaved}
         />
+      )}
+
+      {tab === 'dealers' && (
+        <div className="card">
+          <div className="card-body" style={{ paddingBottom: 0 }}>
+            <h3 style={{ margin: 0 }}>Dealer approvals</h3>
+            <p className="muted" style={{ margin: '.25rem 0 0', fontSize: '.9rem' }}>
+              Approve shops to make their listings live. Rejecting or suspending a shop hides its products from the storefront and blocks fulfilment.
+            </p>
+          </div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Shop</th><th>City</th><th>Contact</th><th>GSTIN</th><th>Commission</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              {dealers.map((d) => (
+                <tr key={d.dealerId}>
+                  <td>
+                    <strong>{d.shopName}</strong>
+                    <div className="muted" style={{ fontSize: '.78rem' }}>{d.slug}</div>
+                  </td>
+                  <td>{d.city}<div className="muted" style={{ fontSize: '.78rem' }}>{d.state}</div></td>
+                  <td>
+                    {d.contactEmail}
+                    <div className="muted" style={{ fontSize: '.78rem' }}>{d.phone}</div>
+                  </td>
+                  <td className="muted">{d.gstNumber || '—'}</td>
+                  <td>{Number(d.commissionRate || 0).toFixed(0)}%</td>
+                  <td>
+                    <span className={dealerStatusClass(d.approvalStatus)}>{titleCase(d.approvalStatus)}</span>
+                    {d.rejectionReason && <div className="muted" style={{ fontSize: '.75rem', marginTop: '.25rem' }}>{d.rejectionReason}</div>}
+                  </td>
+                  <td style={{ display: 'flex', gap: '.4rem', flexWrap: 'wrap' }}>
+                    {d.approvalStatus !== 'approved' && (
+                      <button className="btn btn-primary btn-sm" onClick={() => updateDealer(d, 'approved')}>Approve</button>
+                    )}
+                    {d.approvalStatus === 'pending' && (
+                      <button className="btn btn-outline btn-sm" onClick={() => updateDealer(d, 'rejected')}>Reject</button>
+                    )}
+                    {d.approvalStatus === 'approved' && (
+                      <button className="btn btn-outline btn-sm" onClick={() => updateDealer(d, 'suspended')}>Suspend</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {!dealers.length && <tr><td colSpan="7" className="empty">No dealers yet.</td></tr>}
+            </tbody>
+          </table></div>
+        </div>
+      )}
+
+      {tab === 'emails' && (
+        <div className="card">
+          <div className="card-body" style={{ paddingBottom: 0 }}>
+            <h3 style={{ margin: 0 }}>Email outbox</h3>
+            <p className="muted" style={{ margin: '.25rem 0 0', fontSize: '.9rem' }}>
+              Every transactional email is rendered and stored here. Preview rows are kept when SMTP is disabled, so the demo never depends on a mail server.
+            </p>
+          </div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>#</th><th>Type</th><th>Recipient</th><th>Subject</th><th>Status</th><th>Created</th><th>Action</th></tr></thead>
+            <tbody>
+              {emails.map((e) => (
+                <tr key={e.notificationId}>
+                  <td>{e.notificationId}</td>
+                  <td>{titleCase(e.type || e.notificationType)}</td>
+                  <td>{e.recipient}</td>
+                  <td style={{ maxWidth: 320 }}>{e.subject || '—'}</td>
+                  <td>
+                    <span className={e.status === 'sent' ? 'pill success' : e.status === 'failed' ? 'pill danger' : 'pill warn'}>
+                      {titleCase(e.status)}
+                    </span>
+                    {e.lastError && <div className="muted" style={{ fontSize: '.72rem', marginTop: '.25rem' }}>{e.lastError}</div>}
+                  </td>
+                  <td>{formatDate(e.createdAt)}</td>
+                  <td><button className="btn btn-secondary btn-sm" onClick={() => openEmail(e)}>Preview</button></td>
+                </tr>
+              ))}
+              {!emails.length && <tr><td colSpan="7" className="empty">No emails stored yet.</td></tr>}
+            </tbody>
+          </table></div>
+        </div>
+      )}
+
+      {emailPreview && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem', zIndex: 60 }}
+          onClick={() => setEmailPreview(null)}
+        >
+          <div className="card" style={{ maxWidth: 760, width: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }} onClick={(e) => e.stopPropagation()}>
+            <div className="card-body" style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'flex-start' }}>
+              <div>
+                <h3 style={{ margin: 0 }}>{emailPreview.subject || 'Email preview'}</h3>
+                <p className="muted" style={{ margin: '.25rem 0 0', fontSize: '.85rem' }}>
+                  To {emailPreview.recipient} · {titleCase(emailPreview.type)} · {titleCase(emailPreview.status)}
+                </p>
+              </div>
+              <button className="btn btn-secondary btn-sm" onClick={() => setEmailPreview(null)}>Close</button>
+            </div>
+            <div style={{ padding: '0 1rem 1rem', flex: 1, minHeight: 0 }}>
+              <iframe
+                title="Email preview"
+                srcDoc={emailPreview.bodyHtml || '<p style="font-family:sans-serif;padding:16px">No stored body for this email.</p>'}
+                sandbox=""
+                style={{ width: '100%', height: '60vh', border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }}
+              />
+            </div>
+          </div>
+        </div>
       )}
 
       {tab === 'users' && (

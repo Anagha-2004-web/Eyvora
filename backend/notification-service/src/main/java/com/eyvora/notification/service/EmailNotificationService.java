@@ -1,8 +1,12 @@
 package com.eyvora.notification.service;
 
 import com.eyvora.notification.dto.PaymentEmailData;
+import com.eyvora.notification.dto.PaymentEmailItem;
 import com.eyvora.notification.entity.EmailNotification;
 import com.eyvora.notification.config.MailSettings;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -64,6 +68,66 @@ public class EmailNotificationService {
                 recipient,
                 "Payment Successful \u2013 Eyvora Order #" + data.orderId(),
                 templates.paymentConfirmation(data, settings.storeUrl())
+        ));
+    }
+
+    /** COD order confirmation for the customer. */
+    public void orderPlaced(Integer orderId, Integer uid, String customerName, String email,
+                            String paymentMethod, BigDecimal total, String shippingAddress,
+                            List<PaymentEmailItem> items) {
+        if (orderId == null || email == null || email.isBlank()) {
+            return;
+        }
+        String recipient = email.trim();
+        afterCommit("order:" + orderId, () -> delivery.deliver(
+                EmailNotification.TYPE_ORDER,
+                "order:" + orderId,
+                uid,
+                orderId,
+                recipient,
+                "Order #" + orderId + " confirmed \u2013 Eyvora",
+                templates.orderConfirmation(orderId, customerName, paymentMethod, total, shippingAddress,
+                        items, settings.storeUrl())
+        ));
+    }
+
+    /** New-order alert to exactly one dealer for exactly its own shipment leg. */
+    public void dealerOrderPlaced(Integer subOrderId, Integer orderId, String dealerName, String dealerEmail,
+                                  String customerName, BigDecimal subtotal, List<PaymentEmailItem> items) {
+        if (subOrderId == null || dealerEmail == null || dealerEmail.isBlank()) {
+            return;
+        }
+        String recipient = dealerEmail.trim();
+        afterCommit("dealer-order:" + subOrderId, () -> delivery.deliver(
+                EmailNotification.TYPE_DEALER_ORDER,
+                "dealer-order:" + subOrderId,
+                null,
+                orderId,
+                recipient,
+                "New order #" + orderId + " for " + dealerName,
+                templates.dealerNewOrder(orderId, subOrderId, dealerName, customerName, subtotal,
+                        items, settings.storeUrl())
+        ));
+    }
+
+    /** Tracking email to the customer when one dealer leg is marked shipped. */
+    public void shipmentDispatched(Integer subOrderId, Integer orderId, Integer uid,
+                                   String customerName, String email, String dealerName,
+                                   String courier, String trackingNumber, String trackingUrl,
+                                   LocalDate estimatedDelivery) {
+        if (subOrderId == null || email == null || email.isBlank()) {
+            return;
+        }
+        String recipient = email.trim();
+        afterCommit("shipment:" + subOrderId, () -> delivery.deliver(
+                EmailNotification.TYPE_SHIPMENT,
+                "shipment:" + subOrderId,
+                uid,
+                orderId,
+                recipient,
+                "Your Eyvora order #" + orderId + " has shipped",
+                templates.shipmentDispatched(orderId, customerName, dealerName, courier, trackingNumber,
+                        trackingUrl, estimatedDelivery, settings.storeUrl())
         ));
     }
 

@@ -98,6 +98,7 @@ export default function DealerDashboard() {
         <div className="alert info" style={{ marginBottom: '1rem' }}>
           Your shop is <strong>{titleCase(profile.approvalStatus)}</strong>. Listings stay hidden in the store
           and you cannot ship orders until a super admin approves the shop.
+          {profile.rejectionReason && <> Reason: <strong>{profile.rejectionReason}</strong></>}
         </div>
       )}
 

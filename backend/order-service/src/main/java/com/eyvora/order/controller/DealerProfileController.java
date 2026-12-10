@@ -44,7 +44,8 @@ public class DealerProfileController {
                 dealer.getContactEmail(),
                 dealer.getPhone(),
                 dealer.getGstNumber(),
-                products.countByDealerId(dealer.getDealerId())
+                products.countByDealerId(dealer.getDealerId()),
+                dealer.getRejectionReason()
         );
     }
 }

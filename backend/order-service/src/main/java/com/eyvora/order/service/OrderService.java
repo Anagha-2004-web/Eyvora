@@ -7,6 +7,7 @@ import com.eyvora.common.api.PageResponse;
 import com.eyvora.common.exception.ApiException;
 import com.eyvora.common.security.CurrentUser;
 import com.eyvora.common.util.Money;
+import com.eyvora.dealer.DealerStatus;
 import com.eyvora.dealer.entity.Dealer;
 import com.eyvora.dealer.repository.DealerRepository;
 import com.eyvora.notification.dto.PaymentEmailData;
@@ -19,6 +20,7 @@ import com.eyvora.order.dto.OrderSummaryResponse;
 import com.eyvora.order.dto.PlaceOrderRequest;
 import com.eyvora.order.dto.PrescriptionSelection;
 import com.eyvora.order.dto.SubOrderResponse;
+import com.eyvora.order.dto.TopDealerResponse;
 import com.eyvora.order.dto.UpdateOrderStatusRequest;
 import com.eyvora.order.dto.UpdatePaymentStatusRequest;
 import com.eyvora.order.entity.Order;
@@ -26,6 +28,7 @@ import com.eyvora.order.entity.OrderItem;
 import com.eyvora.order.entity.SubOrder;
 import com.eyvora.order.entity.SubOrderStatus;
 import com.eyvora.order.repository.OrderRepository;
+import com.eyvora.order.repository.SubOrderRepository;
 import com.eyvora.payment.entity.PaymentTransaction;
 import com.eyvora.payment.service.PaymentService;
 import com.eyvora.product.catalog.ProductCatalog;
@@ -68,12 +71,14 @@ public class OrderService {
     private final DealerRepository dealerRepository;
     private final OrderSplitter orderSplitter;
     private final ShipmentEventService shipmentEvents;
+    private final SubOrderRepository subOrderRepository;
 
     public OrderService(OrderRepository orders, CartService cartService, ProductCatalog productCatalog,
                         PaymentService paymentService, ProductRepository productRepository,
                         UserRepository userRepository, PrescriptionService prescriptionService,
                         EmailNotificationService notifications, DealerRepository dealerRepository,
-                        OrderSplitter orderSplitter, ShipmentEventService shipmentEvents) {
+                        OrderSplitter orderSplitter, ShipmentEventService shipmentEvents,
+                        SubOrderRepository subOrderRepository) {
         this.orders = orders;
         this.cartService = cartService;
         this.productCatalog = productCatalog;
@@ -85,6 +90,7 @@ public class OrderService {
         this.dealerRepository = dealerRepository;
         this.orderSplitter = orderSplitter;
         this.shipmentEvents = shipmentEvents;
+        this.subOrderRepository = subOrderRepository;
     }
 
     @Transactional
@@ -101,7 +107,9 @@ public class OrderService {
         Order order = buildOrder(uid, snapshot, "cod", Order.PAYMENT_UNPAID, request);
         order.setStatus(Order.STATUS_PENDING);
         Order saved = persistOrderWithSubOrders(order, snapshot.items(), uid);
-        return toDetail(saved, snapshot.items());
+        OrderResponse detail = toDetail(saved, snapshot.items());
+        sendOrderNotifications(saved, detail, true);
+        return detail;
     }
 
     private OrderResponse placeOnline(Integer uid, PlaceOrderRequest request) {
@@ -136,6 +144,7 @@ public class OrderService {
         paymentService.attachOrder(razorpayOrderId, uid, saved.getOrderId());
         OrderResponse detail = toDetail(saved, snapshot.items());
         sendPaymentReceipt(uid, tx, detail);
+        sendOrderNotifications(saved, detail, false);
         return detail;
     }
 
@@ -165,6 +174,56 @@ public class OrderService {
                 detail.totalAmount(),
                 detail.shippingAddress()
         ));
+    }
+
+    /**
+     * Customer confirmation (COD only; online orders already get a payment
+     * receipt) plus one new-order alert per dealer leg. All sends are queued
+     * after commit and are best-effort.
+     */
+    private void sendOrderNotifications(Order order, OrderResponse detail, boolean customerConfirmation) {
+        User customer = order.getUserUid() == null
+                ? null : userRepository.findById(order.getUserUid()).orElse(null);
+        if (customerConfirmation && customer != null
+                && customer.getEmail() != null && !customer.getEmail().isBlank()) {
+            notifications.orderPlaced(
+                    detail.orderId(),
+                    customer.getUid(),
+                    customer.getName(),
+                    customer.getEmail(),
+                    detail.paymentMethod(),
+                    detail.totalAmount(),
+                    detail.shippingAddress(),
+                    emailItems(detail.items()));
+        }
+        if (detail.subOrders() == null || detail.subOrders().isEmpty()) {
+            return;
+        }
+        for (SubOrderResponse leg : detail.subOrders()) {
+            Dealer dealer = leg.dealerId() == null
+                    ? null : dealerRepository.findById(leg.dealerId()).orElse(null);
+            String dealerEmail = dealer == null ? null : dealer.getContactEmail();
+            if (dealerEmail == null || dealerEmail.isBlank()) {
+                continue;
+            }
+            notifications.dealerOrderPlaced(
+                    leg.subOrderId(),
+                    detail.orderId(),
+                    leg.dealerName(),
+                    dealerEmail,
+                    customer == null ? null : customer.getName(),
+                    leg.subtotal(),
+                    emailItems(leg.items()));
+        }
+    }
+
+    private List<PaymentEmailItem> emailItems(List<OrderItemResponse> items) {
+        if (items == null || items.isEmpty()) {
+            return List.of();
+        }
+        return items.stream()
+                .map(i -> new PaymentEmailItem(i.productName(), i.quantity(), i.pricePerUnit(), i.totalPrice()))
+                .toList();
     }
 
     private Order buildOrder(Integer uid, CheckoutSnapshot snapshot, String paymentMethod,
@@ -465,6 +524,10 @@ public class OrderService {
         long activeProducts = productRepository.count((root, q, cb) -> cb.isTrue(root.get("active")));
         long totalUsers = userRepository.count();
         long totalOrders = orders.count();
+        List<TopDealerResponse> topDealers = subOrderRepository
+                .topDealers(PageRequest.of(0, 5)).stream()
+                .map(this::toTopDealer)
+                .toList();
         return new AdminDashboardResponse(
                 totalProducts,
                 activeProducts,
@@ -475,7 +538,32 @@ public class OrderService {
                 orders.countByStatus(Order.STATUS_SHIPPED),
                 orders.countByStatus(Order.STATUS_DELIVERED),
                 orders.countByStatus(Order.STATUS_CANCELLED),
-                Money.amount(orders.sumPaidRevenue())
+                Money.amount(orders.sumPaidRevenue()),
+                dealerRepository.count(),
+                dealerRepository.countByApprovalStatus(DealerStatus.APPROVED),
+                dealerRepository.countByApprovalStatus(DealerStatus.PENDING),
+                dealerRepository.countByApprovalStatus(DealerStatus.SUSPENDED),
+                Money.amount(subOrderRepository.sumMarketplaceGmv()),
+                Money.amount(subOrderRepository.sumDeliveredCommission()),
+                productRepository.countByTryOnStatus("pending_review"),
+                topDealers
+        );
+    }
+
+    private TopDealerResponse toTopDealer(Object[] row) {
+        Integer dealerId = row[0] == null ? null : ((Number) row[0]).intValue();
+        String shopName = (String) row[1];
+        long legs = row[2] == null ? 0 : ((Number) row[2]).longValue();
+        BigDecimal gross = row[3] == null ? BigDecimal.ZERO : (BigDecimal) row[3];
+        BigDecimal commission = row[4] == null ? BigDecimal.ZERO : (BigDecimal) row[4];
+        Dealer dealer = dealerId == null ? null : dealerRepository.findById(dealerId).orElse(null);
+        return new TopDealerResponse(
+                dealerId,
+                dealer == null ? shopName : dealer.getShopName(),
+                dealer == null ? null : dealer.getCity(),
+                legs,
+                Money.amount(gross),
+                Money.amount(commission)
         );
     }
 

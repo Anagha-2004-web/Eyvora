@@ -5,6 +5,7 @@ import com.eyvora.common.exception.ApiException;
 import com.eyvora.common.security.CurrentUser;
 import com.eyvora.common.util.Money;
 import com.eyvora.dealer.context.DealerContext;
+import com.eyvora.notification.service.EmailNotificationService;
 import com.eyvora.order.dto.DealerStatsResponse;
 import com.eyvora.order.dto.DealerSubOrderResponse;
 import com.eyvora.order.dto.OrderItemResponse;
@@ -44,6 +45,7 @@ public class DealerOrderService {
     private final ProductCatalog productCatalog;
     private final ProductRepository products;
     private final UserRepository users;
+    private final EmailNotificationService notifications;
 
     public DealerOrderService(SubOrderRepository subOrders,
                               OrderRepository orders,
@@ -51,7 +53,8 @@ public class DealerOrderService {
                               ShipmentEventService shipmentEvents,
                               ProductCatalog productCatalog,
                               ProductRepository products,
-                              UserRepository users) {
+                              UserRepository users,
+                              EmailNotificationService notifications) {
         this.subOrders = subOrders;
         this.orders = orders;
         this.dealerContext = dealerContext;
@@ -59,6 +62,7 @@ public class DealerOrderService {
         this.productCatalog = productCatalog;
         this.products = products;
         this.users = users;
+        this.notifications = notifications;
     }
 
     @Transactional(readOnly = true)
@@ -172,6 +176,23 @@ public class DealerOrderService {
 
         subOrders.save(subOrder);
         shipmentEvents.record(subOrder, to, note, CurrentUser.uid());
+
+        if (SubOrderStatus.SHIPPED.equals(to) && parent != null && parent.getUserUid() != null) {
+            User customer = users.findById(parent.getUserUid()).orElse(null);
+            if (customer != null && customer.getEmail() != null && !customer.getEmail().isBlank()) {
+                notifications.shipmentDispatched(
+                        subOrder.getSubOrderId(),
+                        parent.getOrderId(),
+                        customer.getUid(),
+                        customer.getName(),
+                        customer.getEmail(),
+                        subOrder.getDealerName(),
+                        subOrder.getCourierPartner(),
+                        subOrder.getTrackingNumber(),
+                        subOrder.getTrackingUrl(),
+                        subOrder.getEstimatedDelivery());
+            }
+        }
         return toResponse(subOrder);
     }
 

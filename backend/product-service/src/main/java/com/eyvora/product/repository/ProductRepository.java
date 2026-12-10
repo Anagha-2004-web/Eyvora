@@ -49,4 +49,6 @@ public interface ProductRepository extends JpaRepository<Product, Integer>, JpaS
     long countByDealerIdAndActiveTrue(Integer dealerId);
 
     long countByDealerIdAndStockLessThanEqual(Integer dealerId, Integer stock);
+
+    long countByTryOnStatus(String tryOnStatus);
 }

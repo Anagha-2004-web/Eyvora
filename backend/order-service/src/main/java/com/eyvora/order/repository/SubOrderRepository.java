@@ -33,4 +33,20 @@ public interface SubOrderRepository extends JpaRepository<SubOrder, Integer> {
     @Query("select coalesce(sum(s.dealerEarning), 0) from SubOrder s "
             + "where s.dealerId = :dealerId and s.status = 'delivered'")
     BigDecimal sumDeliveredEarnings(@Param("dealerId") Integer dealerId);
+
+    @Query("select coalesce(sum(s.subtotal), 0) from SubOrder s where s.status <> 'cancelled'")
+    BigDecimal sumMarketplaceGmv();
+
+    @Query("select coalesce(sum(s.commissionAmount), 0) from SubOrder s where s.status = 'delivered'")
+    BigDecimal sumDeliveredCommission();
+
+    @Query("""
+            select s.dealerId, s.dealerName, count(s),
+                   coalesce(sum(s.subtotal), 0), coalesce(sum(s.commissionAmount), 0)
+            from SubOrder s
+            where s.status <> 'cancelled'
+            group by s.dealerId, s.dealerName
+            order by count(s) desc, coalesce(sum(s.subtotal), 0) desc
+            """)
+    List<Object[]> topDealers(Pageable pageable);
 }

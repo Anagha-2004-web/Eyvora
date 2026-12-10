@@ -4,6 +4,7 @@ import com.eyvora.notification.dto.PaymentEmailData;
 import com.eyvora.notification.dto.PaymentEmailItem;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Currency;
@@ -29,6 +30,8 @@ public class EmailTemplateBuilder {
 
     private static final DateTimeFormatter DATE_TIME =
             DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a", Locale.ENGLISH);
+    private static final DateTimeFormatter DATE_ONLY =
+            DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH);
 
     public String welcome(String customerName, String storeUrl) {
         String name = displayName(customerName);
@@ -46,6 +49,78 @@ public class EmailTemplateBuilder {
                 + "<p style=\"margin:24px 0 0;font-size:15px;line-height:1.7;color:" + INK + ";\">"
                 + "Warm regards,<br><strong>Team Eyvora</strong></p>";
         return layout("Welcome to Eyvora!", "Welcome aboard \u2014 your Eyvora journey starts here.", body);
+    }
+
+    public String orderConfirmation(Integer orderId, String customerName, String paymentMethod,
+                                    BigDecimal total, String shippingAddress,
+                                    List<PaymentEmailItem> items, String storeUrl) {
+        String name = displayName(customerName);
+        String method = "cod".equalsIgnoreCase(paymentMethod) ? "Cash on delivery" : "Online payment";
+        String body = ""
+                + "<p style=\"margin:0 0 16px;font-size:16px;line-height:1.65;color:" + INK + ";\">"
+                + "Hi " + escape(name) + ",</p>"
+                + "<p style=\"margin:0 0 20px;font-size:15px;line-height:1.7;color:" + INK + ";\">"
+                + "Thank you for your order. We have passed the frames in it to the shops that stock them, "
+                + "so each shop can pack and ship its own part of the order.</p>"
+                + "<div style=\"border:1px solid " + BORDER + ";border-radius:10px;padding:18px 20px;margin:0 0 22px;background:" + SURFACE + ";\">"
+                + "<h2 style=\"margin:0 0 12px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:" + MUTED + ";\">Order Summary</h2>"
+                + row("Order ID", "#" + orderId, true)
+                + row("Payment method", method, false)
+                + row("Order total", money(total), true)
+                + "</div>"
+                + itemsTable(items)
+                + addressBlock(shippingAddress)
+                + "<p style=\"margin:20px 0 24px;font-size:15px;line-height:1.7;color:" + INK + ";\">"
+                + "You will receive a separate tracking email for each shop as soon as its parcel is dispatched.</p>"
+                + button("View My Orders", storeUrl + "/orders");
+        return layout("Order #" + orderId + " confirmed \u2013 Eyvora",
+                "Your Eyvora order has been placed and is being prepared by the shops.", body);
+    }
+
+    public String dealerNewOrder(Integer orderId, Integer subOrderId, String dealerName,
+                                 String customerName, BigDecimal subtotal,
+                                 List<PaymentEmailItem> items, String storeUrl) {
+        String body = ""
+                + "<p style=\"margin:0 0 16px;font-size:16px;line-height:1.65;color:" + INK + ";\">"
+                + "Hello " + escape(displayName(dealerName)) + ",</p>"
+                + "<p style=\"margin:0 0 20px;font-size:15px;line-height:1.7;color:" + INK + ";\">"
+                + "A customer just placed an order that includes frames from your shop. "
+                + "Please confirm it and pack the items from your dealer dashboard.</p>"
+                + "<div style=\"border:1px solid " + BORDER + ";border-radius:10px;padding:18px 20px;margin:0 0 22px;background:" + SURFACE + ";\">"
+                + "<h2 style=\"margin:0 0 12px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:" + MUTED + ";\">New Order</h2>"
+                + row("Order ID", "#" + orderId, true)
+                + row("Your shipment", "#" + subOrderId, false)
+                + row("Customer", displayName(customerName), false)
+                + row("Your subtotal", money(subtotal), true)
+                + "</div>"
+                + itemsTable(items)
+                + button("Open Dealer Dashboard", storeUrl + "/dealer");
+        return layout("New order #" + orderId + " for " + displayName(dealerName),
+                "A new marketplace order is waiting for your shop.", body);
+    }
+
+    public String shipmentDispatched(Integer orderId, String customerName, String dealerName,
+                                     String courier, String trackingNumber, String trackingUrl,
+                                     LocalDate estimatedDelivery, String storeUrl) {
+        String name = displayName(customerName);
+        String eta = estimatedDelivery == null ? "\u2014" : DATE_ONLY.format(estimatedDelivery);
+        String body = ""
+                + "<p style=\"margin:0 0 16px;font-size:16px;line-height:1.65;color:" + INK + ";\">"
+                + "Hi " + escape(name) + ",</p>"
+                + "<p style=\"margin:0 0 20px;font-size:15px;line-height:1.7;color:" + INK + ";\">"
+                + "Good news \u2014 the frames from <strong>" + escape(displayName(dealerName))
+                + "</strong> are on their way. Your order #" + orderId + " may arrive in more than one parcel "
+                + "because each shop ships its own items.</p>"
+                + "<div style=\"border:1px solid #bbf7d0;border-radius:10px;padding:18px 20px;margin:0 0 22px;background:#ecfdf5;\">"
+                + "<h2 style=\"margin:0 0 12px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#065f46;\">Shipment Tracking</h2>"
+                + row("Courier", courier == null || courier.isBlank() ? "\u2014" : courier, false)
+                + row("AWB / tracking number", trackingNumber == null || trackingNumber.isBlank() ? "\u2014" : trackingNumber, true)
+                + row("Estimated delivery", eta, false)
+                + "</div>"
+                + (trackingUrl == null || trackingUrl.isBlank() ? "" : button("Track Shipment", trackingUrl))
+                + "<div style=\"margin-top:24px;\">" + button("View My Orders", storeUrl + "/orders") + "</div>";
+        return layout("Your Eyvora order #" + orderId + " has shipped",
+                "A parcel from " + displayName(dealerName) + " is on its way.", body);
     }
 
     public String paymentConfirmation(PaymentEmailData data, String storeUrl) {
@@ -142,6 +217,16 @@ public class EmailTemplateBuilder {
         }
         html.append("</div>");
         return html.toString();
+    }
+
+    private String addressBlock(String shippingAddress) {
+        if (shippingAddress == null || shippingAddress.isBlank()) {
+            return "";
+        }
+        return "<div style=\"border:1px solid " + BORDER + ";border-radius:10px;padding:18px 20px;margin:0 0 8px;\">"
+                + "<h2 style=\"margin:0 0 8px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:" + MUTED + ";\">Shipping address</h2>"
+                + "<p style=\"margin:0;font-size:14px;line-height:1.7;color:" + INK + ";\">"
+                + escape(shippingAddress.trim()).replace("\n", "<br>") + "</p></div>";
     }
 
     private String row(String label, String value, boolean strong) {

@@ -30,9 +30,14 @@ public class EmailNotification {
     public static final String STATUS_PENDING = "pending";
     public static final String STATUS_SENT = "sent";
     public static final String STATUS_FAILED = "failed";
+    /** Rendered and stored for the demo outbox, but never handed to SMTP. */
+    public static final String STATUS_PREVIEW = "preview";
 
     public static final String TYPE_WELCOME = "welcome";
     public static final String TYPE_PAYMENT = "payment";
+    public static final String TYPE_ORDER = "order";
+    public static final String TYPE_DEALER_ORDER = "dealer_order";
+    public static final String TYPE_SHIPMENT = "shipment";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -53,6 +58,12 @@ public class EmailNotification {
 
     @Column(name = "recipient", nullable = false, length = 254)
     private String recipient;
+
+    @Column(name = "subject", length = 200)
+    private String subject;
+
+    @Column(name = "body_html", columnDefinition = "mediumtext")
+    private String bodyHtml;
 
     @Column(name = "status", nullable = false, length = 20)
     private String status = STATUS_PENDING;
