@@ -48,7 +48,15 @@ export default function Home() {
           api.get('/api/categories'),
         ]);
         if (!mounted) return;
-        setFeatured(Array.isArray(featRes.data) ? featRes.data : featRes.data?.content || []);
+        let list = Array.isArray(featRes.data) ? featRes.data : featRes.data?.content || [];
+        // A fresh catalogue has no is_featured rows yet. Fall back to the newest
+        // products so the hero and editorial cards never render the placeholder.
+        if (!list.length) {
+          const fallback = await api.get('/api/products?size=4&sort=latest');
+          if (!mounted) return;
+          list = fallback.data?.content || [];
+        }
+        setFeatured(list);
         setCategories(Array.isArray(catRes.data) ? catRes.data : []);
       } catch {
         // graceful fallback
@@ -95,7 +103,7 @@ export default function Home() {
             </div>
             <div className="hero-frame-media">
               <img
-                src={heroProduct?.imageUrl || '/placeholder.svg'}
+                src={heroProduct?.imageUrl || '/hero-frame.jpg'}
                 alt={heroProduct?.name || 'Eyvora eyewear'}
               />
             </div>
@@ -177,7 +185,7 @@ export default function Home() {
       <section className="editorial">
         <div className="editorial-media">
           <img
-            src={editorialProduct?.imageUrl || '/placeholder.svg'}
+            src={editorialProduct?.imageUrl || '/hero-frame.jpg'}
             alt={editorialProduct?.name || 'Eyvora frames'}
           />
         </div>
