@@ -10,14 +10,8 @@ This guide deploys the existing-database Eyvora app: **Vercel** (frontend), **Re
 
 1. Take a full backup (provider snapshot or `mysqldump`).
 2. Run `db/migrations/draft/00_preflight_checks.sql` and review the output.
-3. Apply, in order:
-   - `V1__product_specs.sql`
-   - `V2__product_merchandising.sql`
-   - `V3__payment_transactions.sql`
-   - `V4__orders_extensions.sql`
-   - `V6__categories.sql`
-   - `V8__product_images.sql` (gallery; required by this backend)
-   - optional: `V5__addresses.sql`, `V7__hardening.sql`
+3. Apply, in order, **all** additive migrations `V1__product_specs.sql` … `V20__leads.sql` (see `db/migrations/README.md`). The backend validates every one of them at startup.
+   - On a brand-new managed database (Aiven), import `db/aiven/01_schema.sql` instead — it is the fully migrated schema in one file. See **`docs/DEPLOY-RENDER-AIVEN.md`**.
 4. Verify with the checks at the bottom of each file.
 5. Note the host, port, database name (`eyvora`), username, and password. Enable TLS if the provider requires it.
    - For Aiven, the JDBC URL usually looks like:

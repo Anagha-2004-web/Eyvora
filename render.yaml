@@ -1,4 +1,7 @@
 services:
+  # ---------------------------------------------------------------------
+  # Backend API (Spring Boot, Docker)  ->  https://eyvora-api.onrender.com
+  # ---------------------------------------------------------------------
   - type: web
     name: eyvora-api
     runtime: docker
@@ -8,26 +11,44 @@ services:
     healthCheckPath: /actuator/health
     autoDeploy: true
     envVars:
+      # --- Aiven MySQL (fill in the dashboard; do not commit) -----------
       - key: DB_URL
-        sync: false
+        sync: false          # jdbc:mysql://HOST:PORT/eyvora?sslMode=REQUIRED&serverTimezone=UTC
       - key: DB_USERNAME
-        sync: false
+        sync: false          # avnadmin
       - key: DB_PASSWORD
         sync: false
+      # --- App ---------------------------------------------------------
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_EXPIRY_MINUTES
         value: "120"
       - key: CORS_ALLOWED_ORIGINS
-        sync: false
+        sync: false          # https://eyvora-web.onrender.com
+      - key: SCHEMA_VALIDATE_ON_STARTUP
+        value: "true"
+      # --- Payments (leave blank to disable online payments) ------------
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET
         sync: false
       - key: RAZORPAY_CURRENCY
         value: INR
+      # --- First admin (only used when no admin exists) ------------------
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # --- Uploads ------------------------------------------------------
+      - key: UPLOAD_DIR
+        value: /app/uploads
+      - key: UPLOAD_PUBLIC_BASE_URL
+        sync: false          # https://eyvora-api.onrender.com
+      # --- Email --------------------------------------------------------
+      # Render blocks outbound SMTP on free instances, so keep mail off.
+      # Turn it on only on a paid instance with an SMTP provider.
       - key: MAIL_ENABLED
-        value: "true"
+        value: "false"
       - key: MAIL_HOST
         sync: false
       - key: MAIL_PORT
@@ -45,10 +66,31 @@ services:
       - key: MAIL_SMTP_STARTTLS
         value: "true"
       - key: STORE_URL
+        sync: false          # https://eyvora-web.onrender.com
+      # --- JVM: stay inside the 512 MB free instance ---------------------
+      - key: JAVA_OPTS
+        value: -Xmx300m -XX:MaxMetaspaceSize=96m -XX:+UseSerialGC
+
+  # ---------------------------------------------------------------------
+  # Frontend (Vite static site)  ->  https://eyvora-web.onrender.com
+  # ---------------------------------------------------------------------
+  - type: web
+    name: eyvora-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeploy: true
+    envVars:
+      # Vite 8 needs a modern Node; Render's default may be older.
+      - key: NODE_VERSION
+        value: "22.14.0"
+      # Must point at the API above (set after the API URL is known).
+      - key: VITE_API_BASE_URL
         sync: false
-      - key: ADMIN_EMAIL
+      - key: VITE_RAZORPAY_KEY_ID
         sync: false
-      - key: ADMIN_PASSWORD
-        sync: false
-      - key: SCHEMA_VALIDATE_ON_STARTUP
-        value: "true"
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

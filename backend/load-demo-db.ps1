@@ -3,7 +3,7 @@
 #
 # Idempotent: it only does the work that is still missing.
 #   1. imports "eyvora db.sql" when the eyvora schema is absent
-#   2. applies the additive migrations V1..V18 that are not present yet
+#   2. applies the additive migrations V1..V20 that are not present yet
 #   3. applies demo prices (only rows still at 0/0), restored image URLs
 #      and the featured-frame curation
 #
@@ -102,7 +102,9 @@ try {
         @{ File = 'V15__sub_orders.sql';            Done = { ((Table-Exists 'sub_orders') -eq '1') -and ((Column-Count 'orders' @('subtotal_amount','platform_fee')) -eq '2') } },
         @{ File = 'V16__order_items_sub_order.sql'; Done = { (Column-Count 'order_items' @('sub_order_id','dealer_id','brand_name','product_name_snapshot','image_url_snapshot')) -eq '5' } },
         @{ File = 'V17__shipment_events.sql';       Done = { (Table-Exists 'shipment_events') -eq '1' } },
-        @{ File = 'V18__email_outbox.sql';          Done = { (Column-Count 'email_notifications' @('subject','body_html')) -eq '2' } }
+        @{ File = 'V18__email_outbox.sql';          Done = { (Column-Count 'email_notifications' @('subject','body_html')) -eq '2' } },
+        @{ File = 'V19__support_contacts.sql';      Done = { (Table-Exists 'support_contacts') -eq '1' } },
+        @{ File = 'V20__leads.sql';                 Done = { (Table-Exists 'leads') -eq '1' } }
     )
 
     foreach ($step in $steps) {

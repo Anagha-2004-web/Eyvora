@@ -68,10 +68,15 @@ export default function Cart() {
       for (const item of toFix) {
         if (cancelled) return;
         const available = sizesByProduct[item.productId] || [];
+        // Only auto-apply a size we actually measured. Picking available[0]
+        // silently labelled every customer as XS.
         const candidate = recommendedSize && available.includes(recommendedSize)
           ? recommendedSize
-          : available[0];
-        if (!candidate) continue;
+          : null;
+        if (!candidate) {
+          autoSized.current.add(item.cartId);
+          continue;
+        }
         autoSized.current.add(item.cartId);
         try {
           await updateItem(item.cartId, item.quantity, candidate);
@@ -109,7 +114,7 @@ export default function Cart() {
     if (!options.length) return null;
 
     const current = item.selectedSize
-      || (recommendedSize && available.includes(recommendedSize) ? recommendedSize : available[0] || '');
+      || (recommendedSize && available.includes(recommendedSize) ? recommendedSize : '');
     const isRecommended = Boolean(recommendedSize && current === recommendedSize);
 
     return (

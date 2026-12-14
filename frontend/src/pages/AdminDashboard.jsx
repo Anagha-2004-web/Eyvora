@@ -2,6 +2,12 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api, { getErrorMessage } from '../api/client';
 import AdminProductEditor from '../components/AdminProductEditor';
+import {
+  fetchAdminContacts,
+  fetchAdminLeads,
+  updateAdminContact,
+  updateAdminLead,
+} from '../api/support';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate, titleCase } from '../utils/format';
 
@@ -20,6 +26,14 @@ export default function AdminDashboard() {
   const [dealers, setDealers] = useState([]);
   const [emails, setEmails] = useState([]);
   const [emailPreview, setEmailPreview] = useState(null);
+  const [contacts, setContacts] = useState([]);
+  const [leads, setLeads] = useState([]);
+  const [supportView, setSupportView] = useState('contacts');
+  const [contactFilter, setContactFilter] = useState('all');
+  const [leadFilter, setLeadFilter] = useState('all');
+  const [activeContact, setActiveContact] = useState(null);
+  const [contactDraft, setContactDraft] = useState({ status: 'open', adminNote: '' });
+  const [savingContact, setSavingContact] = useState(false);
   const [editorProduct, setEditorProduct] = useState(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [error, setError] = useState('');
@@ -58,13 +72,27 @@ export default function AdminDashboard() {
     const { data } = await api.get('/api/admin/emails?size=50');
     setEmails(data?.content || []);
   };
+  const loadContacts = async (status = contactFilter) => {
+    const { data } = await fetchAdminContacts({
+      status: status === 'all' ? undefined : status,
+      size: 50,
+    });
+    setContacts(data?.content || []);
+  };
+  const loadLeads = async (status = leadFilter) => {
+    const { data } = await fetchAdminLeads({
+      status: status === 'all' ? undefined : status,
+      size: 50,
+    });
+    setLeads(data?.content || []);
+  };
 
   useEffect(() => {
     let mounted = true;
     async function load() {
       setLoading(true); setError('');
       try {
-        await Promise.all([loadOverview(), loadOrders(), loadUsers(), loadProducts(), loadCategories(), loadBrands(), loadDealers(), loadEmails()]);
+        await Promise.all([loadOverview(), loadOrders(), loadUsers(), loadProducts(), loadCategories(), loadBrands(), loadDealers(), loadEmails(), loadContacts('all'), loadLeads('all')]);
       } catch (e) { if (mounted) setError(getErrorMessage(e, 'Failed to load admin data.')); }
       finally { if (mounted) setLoading(false); }
     }
@@ -157,14 +185,71 @@ export default function AdminDashboard() {
     } catch (e) { setError(getErrorMessage(e, 'Could not load the email.')); }
   };
 
+  const openContact = (contact) => {
+    setError('');
+    setActiveContact(contact);
+    setContactDraft({ status: contact.status, adminNote: contact.adminNote || '' });
+  };
+
+  const saveContact = async () => {
+    if (!activeContact) return;
+    setMsg(''); setError('');
+    setSavingContact(true);
+    try {
+      await updateAdminContact(activeContact.contactId, contactDraft);
+      setMsg(`Contact ${activeContact.reference} updated.`);
+      setActiveContact(null);
+      await loadContacts();
+    } catch (e) { setError(getErrorMessage(e, 'Could not update the contact message.')); }
+    finally { setSavingContact(false); }
+  };
+
+  const updateLeadStatus = async (lead, status) => {
+    setMsg(''); setError('');
+    try {
+      await updateAdminLead(lead.leadId, { status });
+      setMsg(`Lead ${lead.reference} is now ${status}.`);
+      await loadLeads();
+    } catch (e) { setError(getErrorMessage(e, 'Could not update the lead.')); }
+  };
+
+  const changeContactFilter = async (status) => {
+    setContactFilter(status);
+    setError('');
+    try { await loadContacts(status); }
+    catch (e) { setError(getErrorMessage(e, 'Could not filter contact messages.')); }
+  };
+
+  const changeLeadFilter = async (status) => {
+    setLeadFilter(status);
+    setError('');
+    try { await loadLeads(status); }
+    catch (e) { setError(getErrorMessage(e, 'Could not filter leads.')); }
+  };
+
   if (loading) return <div className="spinner" />;
 
-  const tabs = [['overview','Overview'],['orders','Orders'],['products','Products'],['dealers','Dealers'],['emails','Email outbox'],['users','Users']];
+  const tabs = [['overview','Overview'],['orders','Orders'],['products','Products'],['dealers','Dealers'],['support','Support'],['emails','Email outbox'],['users','Users']];
 
   const dealerStatusClass = (status) => {
     const v = String(status || '').toLowerCase();
     if (v === 'approved') return 'pill success';
     if (v === 'rejected' || v === 'suspended') return 'pill danger';
+    return 'pill warn';
+  };
+
+  const contactStatusClass = (status) => {
+    const v = String(status || '').toLowerCase();
+    if (v === 'resolved') return 'pill success';
+    if (v === 'in_progress') return 'pill accent';
+    return 'pill warn';
+  };
+
+  const leadStatusClass = (status) => {
+    const v = String(status || '').toLowerCase();
+    if (v === 'qualified') return 'pill success';
+    if (v === 'closed') return 'pill danger';
+    if (v === 'contacted') return 'pill accent';
     return 'pill warn';
   };
 
@@ -367,6 +452,174 @@ export default function AdminDashboard() {
               {!dealers.length && <tr><td colSpan="7" className="empty">No dealers yet.</td></tr>}
             </tbody>
           </table></div>
+        </div>
+      )}
+
+      {tab === 'support' && (
+        <div>
+          <div className="toolbar" style={{ marginBottom: '1rem' }}>
+            <button className={`btn btn-sm ${supportView === 'contacts' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setSupportView('contacts')}>
+              Contact messages ({contacts.length})
+            </button>
+            <button className={`btn btn-sm ${supportView === 'leads' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setSupportView('leads')}>
+              WhatsApp leads ({leads.length})
+            </button>
+          </div>
+
+          {supportView === 'contacts' && (
+            <div className="card">
+              <div className="card-body" style={{ paddingBottom: 0, display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>Contact messages</h3>
+                  <p className="muted" style={{ margin: '.25rem 0 0', fontSize: '.9rem' }}>
+                    Messages sent from the About / Contact Us page. References are customer-facing.
+                  </p>
+                </div>
+                <select className="input" style={{ maxWidth: 190 }} value={contactFilter} onChange={(e) => changeContactFilter(e.target.value)} aria-label="Filter contact messages by status">
+                  <option value="all">All statuses</option>
+                  <option value="open">Open</option>
+                  <option value="in_progress">In progress</option>
+                  <option value="resolved">Resolved</option>
+                </select>
+              </div>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Reference</th><th>From</th><th>Subject</th><th>Message</th><th>Status</th><th>Received</th><th>Action</th></tr></thead>
+                <tbody>
+                  {contacts.map((c) => (
+                    <tr key={c.contactId}>
+                      <td><strong>{c.reference}</strong></td>
+                      <td>
+                        {c.fullName}
+                        <div className="muted" style={{ fontSize: '.78rem' }}>{c.email}</div>
+                      </td>
+                      <td>{c.category}</td>
+                      <td style={{ maxWidth: 300 }} className="muted">{c.message.slice(0, 90)}{c.message.length > 90 ? '…' : ''}</td>
+                      <td><span className={contactStatusClass(c.status)}>{titleCase(c.status)}</span></td>
+                      <td>{formatDate(c.createdAt)}</td>
+                      <td><button className="btn btn-secondary btn-sm" onClick={() => openContact(c)}>View</button></td>
+                    </tr>
+                  ))}
+                  {!contacts.length && <tr><td colSpan="7" className="empty">No contact messages yet.</td></tr>}
+                </tbody>
+              </table></div>
+            </div>
+          )}
+
+          {supportView === 'leads' && (
+            <div className="card">
+              <div className="card-body" style={{ paddingBottom: 0, display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>WhatsApp leads</h3>
+                  <p className="muted" style={{ margin: '.25rem 0 0', fontSize: '.9rem' }}>
+                    Captured by the three-question style finder. Update the status as the team follows up.
+                  </p>
+                </div>
+                <select className="input" style={{ maxWidth: 190 }} value={leadFilter} onChange={(e) => changeLeadFilter(e.target.value)} aria-label="Filter leads by status">
+                  <option value="all">All statuses</option>
+                  <option value="new">New</option>
+                  <option value="contacted">Contacted</option>
+                  <option value="qualified">Qualified</option>
+                  <option value="closed">Closed</option>
+                </select>
+              </div>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Reference</th><th>Looking for</th><th>Purpose</th><th>WhatsApp</th><th>Status</th><th>Captured</th><th>Update</th></tr></thead>
+                <tbody>
+                  {leads.map((l) => (
+                    <tr key={l.leadId}>
+                      <td><strong>{l.reference}</strong></td>
+                      <td>{l.interest}</td>
+                      <td>{l.purpose}</td>
+                      <td>{l.countryCode} {l.whatsappNumber}</td>
+                      <td><span className={leadStatusClass(l.status)}>{titleCase(l.status)}</span></td>
+                      <td>{formatDate(l.createdAt)}</td>
+                      <td>
+                        <select
+                          className="input"
+                          style={{ padding: '.35rem .5rem', minWidth: 130 }}
+                          value={l.status}
+                          onChange={(e) => updateLeadStatus(l, e.target.value)}
+                          aria-label={`Update status for lead ${l.reference}`}
+                        >
+                          {['new', 'contacted', 'qualified', 'closed'].map((s) => (
+                            <option key={s} value={s}>{titleCase(s)}</option>
+                          ))}
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                  {!leads.length && <tr><td colSpan="7" className="empty">No leads captured yet.</td></tr>}
+                </tbody>
+              </table></div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeContact && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem', zIndex: 60 }}
+          onClick={() => setActiveContact(null)}
+        >
+          <div className="card" style={{ maxWidth: 620, width: '100%', maxHeight: '90vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <div className="card-body">
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'flex-start' }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>{activeContact.reference}</h3>
+                  <p className="muted" style={{ margin: '.25rem 0 0', fontSize: '.85rem' }}>
+                    {activeContact.category} · {formatDate(activeContact.createdAt)}
+                  </p>
+                </div>
+                <button className="btn btn-secondary btn-sm" onClick={() => setActiveContact(null)}>Close</button>
+              </div>
+
+              <div style={{ margin: '1.1rem 0', display: 'grid', gap: '.35rem', fontSize: '.9rem' }}>
+                <div><strong>{activeContact.fullName}</strong></div>
+                <div className="muted">
+                  <a href={`mailto:${activeContact.email}`}>{activeContact.email}</a>
+                  {activeContact.phone ? ` · ${activeContact.phone}` : ''}
+                </div>
+                {activeContact.userUid && <div className="muted">Customer UID {activeContact.userUid}</div>}
+              </div>
+
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: 12, padding: '1rem', whiteSpace: 'pre-wrap', fontSize: '.93rem' }}>
+                {activeContact.message}
+              </div>
+
+              <div className="form-grid" style={{ marginTop: '1.1rem' }}>
+                <div className="field">
+                  <label htmlFor="support-status">Status</label>
+                  <select
+                    id="support-status"
+                    value={contactDraft.status}
+                    onChange={(e) => setContactDraft((prev) => ({ ...prev, status: e.target.value }))}
+                  >
+                    <option value="open">Open</option>
+                    <option value="in_progress">In progress</option>
+                    <option value="resolved">Resolved</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="support-note">Internal note</label>
+                  <textarea
+                    id="support-note"
+                    value={contactDraft.adminNote}
+                    onChange={(e) => setContactDraft((prev) => ({ ...prev, adminNote: e.target.value }))}
+                    maxLength={500}
+                    rows={3}
+                    placeholder="Visible only to staff"
+                  />
+                </div>
+              </div>
+
+              <div className="toolbar" style={{ marginTop: '1rem', marginBottom: 0 }}>
+                <button className="btn btn-primary" onClick={saveContact} disabled={savingContact}>
+                  {savingContact ? 'Saving…' : 'Save changes'}
+                </button>
+                <button className="btn btn-secondary" onClick={() => setActiveContact(null)}>Cancel</button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

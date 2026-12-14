@@ -83,6 +83,23 @@ app:
     key-id: ${RAZORPAY_KEY_ID:}
     key-secret: ${RAZORPAY_KEY_SECRET:}
     currency: ${RAZORPAY_CURRENCY:INR}
+  eyvi:
+    # Provider-agnostic OpenAI-compatible chat-completions adapter. The key is
+    # read here only and never reaches the browser. Without a key (or when the
+    # provider is unreachable) Eyvi falls back to its deterministic intent
+    # engine, so the demo still works.
+    llm:
+      enabled: ${EYVI_LLM_ENABLED:true}
+      base-url: ${EYVI_LLM_BASE_URL:https://generativelanguage.googleapis.com/v1beta/openai}
+      api-key: ${EYVI_LLM_API_KEY:}
+      model: ${EYVI_LLM_MODEL:gemini-2.5-flash}
+      timeout-ms: ${EYVI_LLM_TIMEOUT_MS:20000}
+      temperature: ${EYVI_LLM_TEMPERATURE:0.3}
+    support:
+      email: ${SUPPORT_EMAIL:hello@eyvora.local}
+      whatsapp: ${SUPPORT_WHATSAPP:}
+      whatsapp-display: ${SUPPORT_WHATSAPP_DISPLAY:}
+      hours: ${SUPPORT_HOURS:Mon-Sat, 10am-7pm IST}
   mail:
     enabled: ${MAIL_ENABLED:true}
     from: ${MAIL_FROM:}

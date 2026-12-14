@@ -5,6 +5,8 @@ import Home from './pages/Home';
 import Products from './pages/Products';
 import ProductDetails from './pages/ProductDetails';
 import TryOn from './pages/TryOn';
+import FaceScanResults from './pages/FaceScanResults';
+import About from './pages/About';
 import Cart from './pages/Cart';
 import Checkout from './pages/Checkout';
 import Payment from './pages/Payment';
@@ -25,6 +27,8 @@ export default function App() {
         <Route path="products" element={<Products />} />
         <Route path="products/:pid" element={<ProductDetails />} />
         <Route path="try-on" element={<TryOn />} />
+        <Route path="face-scan" element={<FaceScanResults />} />
+        <Route path="about" element={<About />} />
         <Route path="cart" element={<Cart />} />
         <Route path="login" element={<Login />} />
         <Route path="register" element={<Register />} />

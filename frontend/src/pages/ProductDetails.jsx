@@ -46,10 +46,13 @@ export default function ProductDetails() {
     }
     if (recommendedSize && specSizes.includes(recommendedSize)) {
       setSelectedSize(recommendedSize);
-    } else {
-      setSelectedSize(specSizes[0]);
+      return;
     }
-  }, [specSizes, recommendedSize]);
+    // Products without real size data expose the standard ladder only as a
+    // convenience. Never pre-select XS (or any other guess) for them — that
+    // used to look like a recommendation even when no measurement existed.
+    setSelectedSize(sizesConfigured ? specSizes[0] : '');
+  }, [specSizes, recommendedSize, sizesConfigured]);
 
   useEffect(() => {
     let mounted = true;

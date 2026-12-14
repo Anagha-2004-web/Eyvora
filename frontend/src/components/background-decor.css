@@ -1,0 +1,142 @@
+/* ============================================================
+   Floating storefront decorations — spectacles, flowers, sparkles
+   ============================================================ */
+
+.app-shell { position: relative; isolation: isolate; }
+
+.bg-decor {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Two very soft colour washes drift behind everything, giving the page a
+   gentle sense of depth without competing with the content. */
+.bg-decor::before,
+.bg-decor::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(46px);
+  will-change: transform;
+}
+
+.bg-decor::before {
+  width: 42vmax;
+  height: 42vmax;
+  top: -16vmax;
+  left: -12vmax;
+  background: radial-gradient(circle, rgba(197, 148, 72, 0.16), rgba(197, 148, 72, 0) 68%);
+  animation: decor-glow 19s ease-in-out infinite alternate;
+}
+
+.bg-decor::after {
+  width: 36vmax;
+  height: 36vmax;
+  right: -14vmax;
+  bottom: -16vmax;
+  background: radial-gradient(circle, rgba(53, 122, 104, 0.15), rgba(53, 122, 104, 0) 70%);
+  animation: decor-glow 23s ease-in-out infinite alternate;
+  animation-delay: -9s;
+}
+
+.bg-decor-item {
+  position: absolute;
+  display: block;
+  width: 72px;
+  color: var(--accent);
+  opacity: 0.3;
+  transform: rotate(var(--rot, 0deg));
+  animation: decor-drift var(--dur, 12s) ease-in-out infinite;
+  animation-delay: var(--delay, 0s);
+  will-change: transform;
+}
+
+.bg-decor-item svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  animation: decor-breathe var(--breathe, 7s) ease-in-out infinite;
+  transform-origin: 50% 50%;
+}
+
+/* Positions stay near the edges so they never sit under body copy. */
+.decor-1  { top: 13%; left: 2.2%;  width: 92px; --rot: -12deg; --dur: 14s; --delay: -2s; }
+.decor-2  { top: 7%;  right: 3.5%; width: 72px; --rot: 9deg;   --dur: 11s; --delay: -5s; }
+.decor-3  { top: 34%; left: 5.5%;  width: 28px; --rot: 0deg;   --dur: 9s;  --delay: -3s; }
+.decor-4  { top: 68%; right: 1.4%; width: 78px; --rot: 15deg;  --dur: 15s; --delay: -7s; }
+.decor-5  { top: 78%; left: 2.8%;  width: 50px; --rot: -20deg; --dur: 13s; --delay: -1s; }
+.decor-6  { top: 86%; right: 7%;   width: 52px; --rot: 4deg;   --dur: 12s; --delay: -6s; }
+.decor-7  { top: 22%; right: 17%;  width: 20px; --rot: 12deg;  --dur: 10s; --delay: -4s; }
+.decor-8  { top: 91%; left: 21%;   width: 42px; --rot: 8deg;   --dur: 16s; --delay: -8s; }
+.decor-9  { top: 47%; left: 46%;   width: 26px; --rot: -6deg;  --dur: 12s; --delay: -9s; }
+.decor-10 { top: 67%; right: 39%;  width: 17px; --rot: 0deg;   --dur: 8s;  --delay: -2s; }
+.decor-11 { top: 53%; left: 1.6%;  width: 38px; --rot: -8deg;  --dur: 18s; --delay: -11s; }
+.decor-12 { top: 31%; right: 1.8%; width: 44px; --rot: 24deg;  --dur: 17s; --delay: -4s; }
+.decor-13 { top: 4%;  left: 16%;   width: 24px; --rot: 6deg;   --dur: 13s; --delay: -10s; }
+.decor-14 { top: 59%; left: 28%;   width: 15px; --rot: 0deg;   --dur: 9s;  --delay: -6s; }
+.decor-15 { top: 94%; right: 26%;  width: 30px; --rot: 14deg;  --dur: 20s; --delay: -3s; }
+.decor-16 { top: 12%; right: 28%;  width: 18px; --rot: -14deg; --dur: 11s; --delay: -7s; }
+
+/* Softer, ink-toned pieces keep the palette calm. */
+.decor-1, .decor-4, .decor-8 { color: var(--primary); opacity: 0.19; }
+.decor-2, .decor-6, .decor-9 { color: var(--accent); opacity: 0.27; }
+.decor-3, .decor-7, .decor-10, .decor-14, .decor-16 { color: var(--gold); opacity: 0.42; }
+.decor-5, .decor-12 { color: var(--primary); opacity: 0.17; }
+.decor-11, .decor-15 { color: var(--accent); opacity: 0.22; }
+.decor-13 { color: var(--gold); opacity: 0.34; }
+
+@keyframes decor-drift {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(var(--rot, 0deg)); }
+  33%      { transform: translate3d(7px, -11px, 0) rotate(calc(var(--rot, 0deg) + 4deg)); }
+  66%      { transform: translate3d(-5px, -18px, 0) rotate(calc(var(--rot, 0deg) - 3deg)); }
+}
+
+@keyframes decor-breathe {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.08); }
+}
+
+@keyframes decor-glow {
+  0%   { transform: translate3d(0, 0, 0) scale(1); opacity: 0.75; }
+  50%  { transform: translate3d(3vmax, 2vmax, 0) scale(1.08); opacity: 1; }
+  100% { transform: translate3d(-2vmax, -2vmax, 0) scale(0.96); opacity: 0.7; }
+}
+
+/* Sparkles and stars twinkle on top of their slow drift. */
+.decor-3 svg, .decor-7 svg, .decor-10 svg,
+.decor-13 svg, .decor-14 svg, .decor-16 svg {
+  animation: decor-twinkle var(--twinkle, 5.5s) ease-in-out infinite;
+  animation-delay: var(--delay, 0s);
+}
+
+@keyframes decor-twinkle {
+  0%, 100% { opacity: 0.55; transform: scale(0.9) rotate(0deg); }
+  45%      { opacity: 1; transform: scale(1.16) rotate(14deg); }
+}
+
+@media (max-width: 900px) {
+  .bg-decor-item { opacity: 0.18; }
+  .decor-6, .decor-9, .decor-10, .decor-13 { display: none; }
+}
+
+@media (max-width: 640px) {
+  .bg-decor-item { width: 46px; opacity: 0.15; }
+  .decor-3, .decor-5, .decor-7, .decor-8, .decor-11, .decor-14, .decor-15 { display: none; }
+  .decor-1 { width: 58px; }
+  .decor-2 { width: 46px; }
+  .decor-4 { width: 52px; }
+  .decor-12 { width: 36px; }
+  .decor-16 { width: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bg-decor::before,
+  .bg-decor::after,
+  .bg-decor-item,
+  .bg-decor-item svg {
+    animation: none;
+  }
+}

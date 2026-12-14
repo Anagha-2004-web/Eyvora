@@ -1,16 +1,28 @@
 /**
  * Automatic frame-size recommendation from face measurements.
  *
- * The recommendation is computed from the face width (cheekbone-to-cheekbone)
- * detected by MediaPipe Face Landmarker, expressed as a fraction of the image
- * width so it is independent of camera resolution. Because a photo has no
- * physical scale, the result is an approximate fit suggestion only — not a
- * guaranteed medical or optical measurement.
+ * A single photo has no absolute scale, so we need one real anatomical
+ * reference to turn pixels into millimetres. The distance between the pupils
+ * (interpupillary distance, IPD) is the most stable reference on a face: it
+ * barely changes with expression or head tilt, and it is visible in every
+ * front-facing shot.
+ *
+ * We measure the ratio between the cheekbone width and the pupil distance,
+ * then convert it to millimetres using an average adult IPD of 63 mm. Because
+ * the calculation is a *ratio*, it is independent of camera resolution and how
+ * close the customer sits to the lens — the old implementation used the face's
+ * share of the image width, which is why it reported XS for almost everyone.
+ *
+ * The result is still an estimate, not an optical measurement. People with an
+ * unusually narrow or wide IPD should confirm the size in person.
  *
  * Standard spectacle size categories (lens width):
  *   XS ≤ 49 mm   S 50-52 mm   M 53-55 mm   L 56-58 mm   XL ≥ 59 mm
  */
 export const SIZE_CATEGORIES = ['XS', 'S', 'M', 'L', 'XL'];
+
+/** Average adult interpupillary distance in millimetres. */
+export const ASSUMED_IPD_MM = 63;
 
 const SIZE_LABELS = {
   XS: 'Extra Small',
@@ -29,20 +41,38 @@ const SIZE_MM = {
 };
 
 /**
- * Map a detected face-width ratio (face width / image width) to a size
- * category. Ratios are calibrated for a front-facing headshot where the face
- * occupies a natural share of the frame.
+ * Convert a measured cheekbone width and pupil distance (both in the same
+ * pixel space) into an estimated physical face width in millimetres.
  */
-export function recommendSize(faceWidth, imageWidth) {
-  if (!faceWidth || !imageWidth || faceWidth <= 0 || imageWidth <= 0) {
-    return null;
-  }
-  const ratio = faceWidth / imageWidth;
-  if (ratio < 0.30) return 'XS';
-  if (ratio < 0.38) return 'S';
-  if (ratio < 0.45) return 'M';
-  if (ratio < 0.52) return 'L';
+export function estimateFaceWidthMm(faceWidthPx, ipdPx) {
+  if (!(faceWidthPx > 0) || !(ipdPx > 0)) return null;
+  return (faceWidthPx / ipdPx) * ASSUMED_IPD_MM;
+}
+
+/**
+ * Map an estimated face width in millimetres to a frame size category.
+ *
+ * A frame is normally a little wider than the cheekbones, so these thresholds
+ * describe the face, not the frame's total width. They follow common optical
+ * size guides (XS < 122 mm, S 122-130, M 131-138, L 139-147, XL 148+), which
+ * is why a genuinely large face now maps to L or XL instead of XS.
+ */
+export function sizeFromFaceWidthMm(faceWidthMm) {
+  if (!Number.isFinite(faceWidthMm) || faceWidthMm <= 0) return null;
+  if (faceWidthMm < 122) return 'XS';
+  if (faceWidthMm < 131) return 'S';
+  if (faceWidthMm < 139) return 'M';
+  if (faceWidthMm < 148) return 'L';
   return 'XL';
+}
+
+/**
+ * Recommend a frame size from the cheekbone width and pupil distance detected
+ * by MediaPipe. Both arguments must be in the same pixel space.
+ */
+export function recommendSize(faceWidthPx, ipdPx) {
+  const mm = estimateFaceWidthMm(faceWidthPx, ipdPx);
+  return mm == null ? null : sizeFromFaceWidthMm(mm);
 }
 
 export function sizeLabel(size) {
@@ -79,20 +109,50 @@ export function sizeMm(size) {
 
 export const RECOMMENDED_SIZE_KEY = 'eyvora_recommended_size';
 
+/**
+ * Bump this whenever the measurement maths changes. Older cached results were
+ * based on the face's share of the image width and could be wildly wrong, so
+ * they must never be trusted by the product page or cart.
+ */
+export const RECOMMENDATION_VERSION = 2;
+
 export function loadRecommendedSize() {
   try {
     const raw = localStorage.getItem(RECOMMENDED_SIZE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.version !== RECOMMENDATION_VERSION) {
+      localStorage.removeItem(RECOMMENDED_SIZE_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
 }
 
-export function saveRecommendedSize({ size, confidence, faceWidth, imageWidth, updatedAt }) {
+export function saveRecommendedSize({
+  size,
+  confidence,
+  faceWidth,
+  imageWidth,
+  faceWidthMm,
+  ipd,
+  updatedAt,
+}) {
   try {
     localStorage.setItem(
       RECOMMENDED_SIZE_KEY,
-      JSON.stringify({ size, confidence, faceWidth, imageWidth, updatedAt }),
+      JSON.stringify({
+        version: RECOMMENDATION_VERSION,
+        size,
+        confidence,
+        faceWidth,
+        imageWidth,
+        faceWidthMm,
+        ipd,
+        updatedAt,
+      }),
     );
   } catch {
     /* localStorage unavailable: recommendation is ephemeral */

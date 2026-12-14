@@ -1,6 +1,9 @@
 import { NavLink, Outlet, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
+import { useEyvi } from '../context/EyviContext';
+import BackgroundDecor from './BackgroundDecor';
+import EyviWidget from './eyvi/EyviWidget';
 
 function initials(name) {
   return (name || '')
@@ -15,9 +18,14 @@ function initials(name) {
 export default function Layout() {
   const { isAuthenticated, isAdmin, isDealer, user, logout } = useAuth();
   const { count } = useCart();
+  const { support } = useEyvi();
+  const cartLabel = count > 0
+    ? `Cart, ${count} ${count === 1 ? 'item' : 'items'}`
+    : 'Cart';
 
   return (
     <div className="app-shell">
+      <BackgroundDecor />
       <div className="announcement">
         <div className="container announcement-inner">
           <span>Complimentary shipping on orders over ₹2,000</span>
@@ -35,8 +43,26 @@ export default function Layout() {
           <nav className="nav-links">
             <NavLink to="/" end>Home</NavLink>
             <NavLink to="/products">Products</NavLink>
+            <NavLink to="/about">About</NavLink>
             <NavLink to="/try-on">Virtual Try-On</NavLink>
-            <NavLink to="/cart">Cart {count > 0 && <span className="badge-count">{count}</span>}</NavLink>
+            <NavLink to="/cart" className="cart-link" aria-label={cartLabel} title="Cart">
+              <svg
+                className="cart-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <circle cx="9" cy="20" r="1.35" />
+                <circle cx="18.5" cy="20" r="1.35" />
+                <path d="M2.75 3.5h2.1l2.15 11.1a1.7 1.7 0 0 0 1.67 1.38h8.85a1.7 1.7 0 0 0 1.65-1.28L20.5 7.4H6.1" />
+              </svg>
+              {count > 0 && <span className="badge-count" aria-hidden="true">{count}</span>}
+            </NavLink>
             {isAuthenticated && <NavLink to="/orders">Orders</NavLink>}
             {isAuthenticated && <NavLink to="/profile">Profile</NavLink>}
             {isAdmin && <NavLink to="/admin">Admin</NavLink>}
@@ -98,8 +124,10 @@ export default function Layout() {
           <div>
             <h4>Support</h4>
             <div className="footer-links">
-              <span>hello@eyvora.local</span>
-              <span>Mon–Sat, 10am–7pm IST</span>
+              <span>{support?.email || 'hello@eyvora.local'}</span>
+              <span>{support?.hours || 'Mon–Sat, 10am–7pm IST'}</span>
+              <Link to="/about#contact">Contact &amp; FAQs</Link>
+              <Link to="/about#style-finder">Personal styling</Link>
               <Link to="/admin/login">Staff login</Link>
               <Link to="/dealer/login">Dealer login</Link>
             </div>
@@ -110,6 +138,8 @@ export default function Layout() {
           <span>Secure checkout · Razorpay &amp; Cash on Delivery</span>
         </div>
       </footer>
+
+      <EyviWidget />
     </div>
   );
 }

@@ -1,0 +1,250 @@
+/* ============================================================
+   Virtual Try-On extras — face shape + live fit feedback
+   Additive styles layered on top of the shared design system.
+   ============================================================ */
+
+.fit-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.fit-pill {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.fit-pill.tone-success { background: var(--primary-soft); color: var(--success); }
+.fit-pill.tone-good { background: #eef4e7; color: #4b6b32; }
+.fit-pill.tone-accent { background: var(--accent-soft); color: var(--accent-dark); }
+.fit-pill.tone-danger { background: #fbeae8; color: var(--danger); }
+
+.fit-summary {
+  margin: 0.65rem 0 0.55rem;
+  color: var(--text);
+}
+
+.fit-reasons {
+  list-style: none;
+  margin: 0 0 0.9rem;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.fit-reasons li {
+  position: relative;
+  padding-left: 1.35rem;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.fit-reasons li::before {
+  position: absolute;
+  left: 0;
+  top: 0.1rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.fit-reasons li.tone-good::before { content: "✓"; color: var(--success); }
+.fit-reasons li.tone-warn::before { content: "!"; color: var(--accent-dark); }
+.fit-reasons li.tone-bad::before { content: "×"; color: var(--danger); }
+
+.fit-reason-label {
+  color: var(--text);
+  font-weight: 650;
+  margin-right: 0.35rem;
+}
+
+.fit-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.85rem;
+}
+
+.fit-comparison {
+  border-top: 1px solid var(--line);
+  margin-top: 0.4rem;
+  padding-top: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.fit-comparison-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+.fit-comparison-head .link-btn {
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-decoration: underline;
+}
+
+.fit-comparison-list {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.fit-compare-item {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+.fit-compare-item:hover { border-color: var(--line-strong); }
+.fit-compare-item img {
+  width: 40px;
+  height: 34px;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 6px;
+}
+.fit-compare-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.fit-dot {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.18rem 0.45rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.fit-dot.tone-success { background: var(--primary-soft); color: var(--success); }
+.fit-dot.tone-good { background: #eef4e7; color: #4b6b32; }
+.fit-dot.tone-accent { background: var(--accent-soft); color: var(--accent-dark); }
+.fit-dot.tone-danger { background: #fbeae8; color: var(--danger); }
+
+/* ---------- Face shape card ---------- */
+
+.shape-result-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.shape-pill {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 1rem;
+  font-weight: 700;
+  padding: 0.4rem 0.9rem;
+}
+
+.shape-explanation {
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin: 0.6rem 0;
+}
+
+.shape-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.35rem;
+}
+
+.checkbox-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  font-size: 0.88rem;
+  color: var(--muted);
+  cursor: pointer;
+  margin: 0.35rem 0 0.5rem;
+}
+.checkbox-line input {
+  width: 1.05rem;
+  height: 1.05rem;
+  margin-top: 0.1rem;
+  accent-color: var(--primary);
+  flex: none;
+}
+
+/* ---------- Shape-based product picks ---------- */
+
+.shape-picks {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.shape-pick {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 0.65rem;
+  padding: 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.shape-pick > img,
+.shape-pick-placeholder {
+  width: 64px;
+  height: 52px;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+.shape-pick-body {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+.shape-pick-body strong {
+  font-size: 0.9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shape-pick-body .muted { font-size: 0.82rem; }
+.shape-pick-reason {
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.shape-pick-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.shape-pick-actions .btn { flex: 1 1 auto; }
+
+@media (max-width: 520px) {
+  .fit-compare-item { grid-template-columns: 36px minmax(0, 1fr); }
+  .fit-dot { grid-column: 2; justify-self: start; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fit-compare-item,
+  .shape-pick,
+  .fit-pill,
+  .fit-dot {
+    transition: none !important;
+  }
+}

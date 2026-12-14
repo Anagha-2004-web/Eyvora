@@ -13,7 +13,7 @@ setlocal
 set "MYSQLBIN=C:\Program Files\MySQL\MySQL Server 8.4\bin"
 set "MYINI=C:\ProgramData\MySQL\MySQL Server 8.4\my.ini"
 set "SVC=MySQL84"
-set "NEWPASS=EyvoraRoot2026#Str0ng"
+set "NEWPASS=evyora123"
 set "INITSQL=%TEMP%\eyvora_root_reset.sql"
 set "ERRLOG=%TEMP%\eyvora_root_reset.log"
 set "NOPAUSE="

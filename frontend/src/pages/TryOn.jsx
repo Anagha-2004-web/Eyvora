@@ -4,21 +4,40 @@ import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import api, { getErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
+import { useEyvi } from '../context/EyviContext';
 import { formatCurrency } from '../utils/format';
 import { computeGlassesTransform } from '../utils/tryon';
 import tryonFramePids from '../data/tryonFrames.json';
 import {
-  recommendSize,
+  FACE_SHAPE_OPTIONS,
+  classifyFaceShape,
+  faceShapeExplanation,
+  clearFaceShape,
+  loadFaceShape,
+  saveFaceShape,
+} from '../utils/faceShape';
+import { analyzeTryOnFit } from '../utils/tryonFeedback';
+import './tryon-extras.css';
+import {
+  estimateFaceWidthMm,
+  sizeFromFaceWidthMm,
   saveRecommendedSize,
   loadRecommendedSize,
-  SIZE_CATEGORIES,
   sizeLabel,
   sizeMm,
+  ASSUMED_IPD_MM,
 } from '../utils/sizeRecommendation';
 
 const WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+
+const RATING_TONE = {
+  'Very Good': 'success',
+  Good: 'good',
+  Average: 'accent',
+  'Not Recommended': 'danger',
+};
 
 /**
  * Product photos are studio shots on a background that is not always white
@@ -197,17 +216,136 @@ function buildOverlaySource(image) {
   return trimmed;
 }
 
-export default function TryOn() {
+/**
+ * Work out where the actual frame front sits inside a cut-out.
+ *
+ * Product photos are not framed consistently: some include long temples that
+ * stretch far to the sides, others are cropped to the front only. Scaling the
+ * whole photo to the face makes long-temple frames far too narrow, and
+ * centring the whole photo puts the lenses above or below the eyes.
+ *
+ * The visible front is the tall central band of the image. Its width, centre
+ * and vertical optical centre give us a stable anchor for the eyes.
+ */
+function measureFrameGeometry(source) {
+  const naturalWidth = source?.naturalWidth || source?.width || 0;
+  const naturalHeight = source?.naturalHeight || source?.height || 0;
+  if (!naturalWidth || !naturalHeight) return null;
+
+  const ratio = Math.min(1, 900 / Math.max(naturalWidth, naturalHeight));
+  const width = Math.max(1, Math.round(naturalWidth * ratio));
+  const height = Math.max(1, Math.round(naturalHeight * ratio));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(source, 0, 0, width, height);
+
+  let pixels;
+  try {
+    pixels = ctx.getImageData(0, 0, width, height).data;
+  } catch {
+    return null;
+  }
+
+  const alphaAt = (x, y) => pixels[(y * width + x) * 4 + 3];
+  const MIN_ALPHA = 60;
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (alphaAt(x, y) <= MIN_ALPHA) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < minX || maxY < minY) return null;
+
+  // Tall central band = the front of the glasses. Thin temple arms fall below
+  // the threshold and stop pulling the overlay off-centre.
+  const columnCount = new Uint32Array(width);
+  for (let x = minX; x <= maxX; x += 1) {
+    let count = 0;
+    for (let y = minY; y <= maxY; y += 1) {
+      if (alphaAt(x, y) > MIN_ALPHA) count += 1;
+    }
+    columnCount[x] = count;
+  }
+  let maxColumn = 0;
+  for (let x = minX; x <= maxX; x += 1) {
+    if (columnCount[x] > maxColumn) maxColumn = columnCount[x];
+  }
+  if (maxColumn <= 0) return null;
+
+  const tallEnough = maxColumn * 0.45;
+  let frontStart = -1;
+  let frontEnd = -1;
+  for (let x = minX; x <= maxX; x += 1) {
+    if (columnCount[x] >= tallEnough) {
+      if (frontStart === -1) frontStart = x;
+      frontEnd = x;
+    }
+  }
+  if (frontStart === -1) return null;
+
+  // Optically the lens centre sits halfway down the frame front. Using the
+  // front's top/bottom is more reliable than the widest row, because a thick
+  // top rim often has far more opaque pixels than the lens openings.
+  let frontTop = maxY;
+  let frontBottom = minY;
+  for (let x = frontStart; x <= frontEnd; x += 1) {
+    for (let y = minY; y <= maxY; y += 1) {
+      if (alphaAt(x, y) > MIN_ALPHA) {
+        if (y < frontTop) frontTop = y;
+        if (y > frontBottom) frontBottom = y;
+        break;
+      }
+    }
+    for (let y = maxY; y >= minY; y -= 1) {
+      if (alphaAt(x, y) > MIN_ALPHA) {
+        if (y > frontBottom) frontBottom = y;
+        break;
+      }
+    }
+  }
+  if (frontBottom < frontTop) {
+    frontTop = minY;
+    frontBottom = maxY;
+  }
+  // Nudge up very slightly so a heavier browline does not push the lenses
+  // below the pupils.
+  const frontHeight = frontBottom - frontTop;
+  const lensCenterY = (frontTop + frontBottom) / 2 - frontHeight * 0.02;
+
+  return {
+    frontWidth: Math.max(0.18, Math.min(1, (frontEnd - frontStart + 1) / width)),
+    frontCenterX: Math.min(1, Math.max(0, (frontStart + frontEnd) / 2 / width)),
+    lensCenterY: Math.min(1, Math.max(0, lensCenterY / height)),
+  };
+}
+
+export default function TryOn({
+  studioMode = false,
+  autoStart = false,
+  initialShape = null,
+} = {}) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { isAuthenticated } = useAuth();
   const { addItem } = useCart();
+  const eyvi = useEyvi();
 
   const initialProductId = params.get('productId') || '';
   const [products, setProducts] = useState([]);
   const [selectedId, setSelectedId] = useState(initialProductId);
   const [product, setProduct] = useState(null);
   const [overlaySource, setOverlaySource] = useState(null);
+  const overlayGeometryRef = useRef(null);
   const [overlayCut, setOverlayCut] = useState(false);
   const [overlayNotice, setOverlayNotice] = useState('');
   const [mode, setMode] = useState('webcam');
@@ -231,25 +369,125 @@ export default function TryOn() {
   // canvas and the 3D overlay share exactly the same box (no letterbox drift).
   const [previewAspect, setPreviewAspect] = useState('4 / 3');
 
-  // Automatic frame-size recommendation from the detected face (cheekbone
-  // width as a fraction of image width). Stored in localStorage so it can be
-  // reused on the product pages.
+  // Automatic frame-size recommendation from the detected face. The ratio
+  // between cheekbone width and pupil distance is converted to millimetres, so
+  // the result does not change with camera resolution or distance. Stored in
+  // localStorage so it can be reused on the product pages.
   const [recommendedSize, setRecommendedSize] = useState(() => loadRecommendedSize()?.size || null);
   const [recommendationConfidence, setRecommendationConfidence] = useState('none');
+  const [faceWidthMm, setFaceWidthMm] = useState(() => loadRecommendedSize()?.faceWidthMm || null);
+  const lastRecordedSizeRef = useRef({ size: null, mm: null });
+  const sizeSamplesRef = useRef([]);
 
-  const recordRecommendation = (size, confidence) => {
+  // A median of the last few frames removes one-off spikes without adding
+  // lag to the live preview.
+  const stabiliseSize = (faceWidthPx, ipdPx) => {
+    const mm = estimateFaceWidthMm(faceWidthPx, ipdPx);
+    if (mm == null) return { size: null, mm: null };
+    const samples = sizeSamplesRef.current;
+    samples.push(mm);
+    if (samples.length > 7) samples.shift();
+    const ordered = [...samples].sort((a, b) => a - b);
+    const median = ordered[Math.floor(ordered.length / 2)];
+    return { size: sizeFromFaceWidthMm(median), mm: Math.round(median) };
+  };
+
+  const recordRecommendation = (size, confidence, mm = null) => {
+    const previous = lastRecordedSizeRef.current;
+    if (previous.size === size && previous.mm === mm) {
+      return;
+    }
+    lastRecordedSizeRef.current = { size, mm };
     setRecommendedSize(size);
     setRecommendationConfidence(confidence);
+    setFaceWidthMm(mm);
     if (size) {
       saveRecommendedSize({
         size,
         confidence,
         faceWidth: null,
         imageWidth: null,
+        faceWidthMm: mm,
+        ipd: ASSUMED_IPD_MM,
         updatedAt: new Date().toISOString(),
       });
     }
   };
+
+  // ------------------------------------------------------------------
+  // Stage 3: face shape + live fit feedback.
+  //
+  // The camera loop runs outside React, so the values it needs live in refs.
+  // Shapes are detected from MediaPipe landmarks only; no image is uploaded or
+  // stored. The shape label is remembered only when the user opts in.
+  // ------------------------------------------------------------------
+  const [faceShapeResult, setFaceShapeResult] = useState(
+    () => initialShape || (params.get('scan') === '1' ? null : loadFaceShape()),
+  );
+  const [rememberShape, setRememberShape] = useState(() => Boolean(loadFaceShape()?.consent));
+  const [fitResult, setFitResult] = useState(null);
+  const [suggestions, setSuggestions] = useState([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [suggestionsNonce, setSuggestionsNonce] = useState(0);
+  const [recoCategory, setRecoCategory] = useState('spectacles');
+  const [comparison, setComparison] = useState([]);
+  const scanRequested = params.get('scan') === '1';
+
+  const shapeVotesRef = useRef({});
+  const shapeSampleRef = useRef({ count: 0, lastAt: 0 });
+  const stabilityRef = useRef({ frames: 0, lastWidth: 0, stable: false, lastFitAt: 0 });
+  const fitInputsRef = useRef({});
+  // Feed the last reliable verdict through short tracking drop-outs instead of
+  // blanking the card every other frame (the old "blinking" fit feedback).
+  const lastReliableFitRef = useRef(null);
+  const unstableSinceRef = useRef(0);
+  const selectedIdRef = useRef(selectedId);
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
+  // Persist only when the user opted in. Manual choices are state changes too,
+  // so this effect covers detection, manual selection and enabling the toggle.
+  useEffect(() => {
+    if (rememberShape && faceShapeResult) {
+      saveFaceShape(faceShapeResult);
+    }
+  }, [faceShapeResult, rememberShape]);
+
+  // The results page can change the shape from its header after this component
+  // has mounted, so keep the studio in sync with the incoming shape.
+  useEffect(() => {
+    if (initialShape?.shape) {
+      setFaceShapeResult(initialShape);
+    }
+  }, [initialShape?.shape]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // In "face scan" mode the try-on studio is only a scanner. As soon as a
+  // shape is known we hand off to the dedicated results screen, which shows
+  // the shape feedback and real recommended frames without the camera UI.
+  const scanRedirectedRef = useRef(false);
+  useEffect(() => {
+    if (!scanRequested || scanRedirectedRef.current || !faceShapeResult?.shape) {
+      return;
+    }
+    scanRedirectedRef.current = true;
+    const detected = faceShapeResult.shape;
+    navigate(`/face-scan?shape=${encodeURIComponent(detected)}&autostart=1`, {
+      state: { shape: faceShapeResult },
+      replace: true,
+    });
+  }, [scanRequested, faceShapeResult, navigate]);
+
+  useEffect(() => {
+    fitInputsRef.current = {
+      product,
+      scaleAdj,
+      yAdj,
+      overlaySource,
+      recommendedSize,
+    };
+  }, [product, scaleAdj, yAdj, overlaySource, recommendedSize]);
 
   // ------------------------------------------------------------------
   // Optional realistic 3D try-on (Three.js). The frame is rendered as a
@@ -282,7 +520,7 @@ export default function TryOn() {
   const setThreeSize = (width, height) => {
     const r = threeRef.current;
     if (!r) return;
-    const { THREE, renderer, camera, canvas } = r;
+    const { renderer, camera, canvas } = r;
     canvas.width = width;
     canvas.height = height;
     // false = don't touch CSS size; CSS keeps the canvas responsive while the
@@ -323,6 +561,9 @@ export default function TryOn() {
       );
       plane.rotation.order = 'YXZ';
       plane.renderOrder = 1;
+      // Stay invisible until a texture is ready; an untextured plane would be a
+      // solid white rectangle over the customer's face.
+      plane.visible = false;
       scene.add(plane);
       threeRef.current = { THREE, renderer, camera, scene, plane, canvas };
       setThreeSize(width, height);
@@ -332,25 +573,47 @@ export default function TryOn() {
     }
   };
 
-  const loadFrameTexture = (url) => {
+  const loadFrameTexture = (input) => {
     const r = threeRef.current;
-    if (!r || !url) return;
+    if (!r || !input) return;
+    const applyTexture = (tex) => {
+      const previous = r.plane.material.map;
+      r.plane.material.map = tex;
+      r.plane.material.needsUpdate = true;
+      r.plane.visible = true;
+      if ('colorSpace' in tex) tex.colorSpace = r.THREE.SRGBColorSpace;
+      else tex.encoding = r.THREE.sRGBEncoding;
+      if (previous && previous !== tex) previous.dispose();
+      // Photo mode renders once per control change. The texture usually
+      // arrives after that first render, so nudge a redraw; otherwise the
+      // untextured material stays a solid white rectangle over the face.
+      setTextureVersion((v) => v + 1);
+    };
+
+    // A processed canvas/image already has the background removed, so use it
+    // directly instead of re-downloading the original photo with its backdrop.
+    if (typeof input !== 'string') {
+      try {
+        const tex =
+          typeof HTMLCanvasElement !== 'undefined' && input instanceof HTMLCanvasElement
+            ? new r.THREE.CanvasTexture(input)
+            : new r.THREE.Texture(input);
+        if (!(tex instanceof r.THREE.CanvasTexture)) tex.needsUpdate = true;
+        applyTexture(tex);
+      } catch {
+        /* keep the 2D overlay if the texture cannot be created */
+      }
+      return;
+    }
+
     try {
       new r.THREE.TextureLoader().load(
-        url,
-        (tex) => {
-          r.plane.material.map = tex;
-          r.plane.material.needsUpdate = true;
-          if ('colorSpace' in tex) tex.colorSpace = r.THREE.SRGBColorSpace;
-          else tex.encoding = r.THREE.sRGBEncoding;
-          // Photo mode renders once per control change. The texture usually
-          // arrives after that first render, so nudge a redraw; otherwise the
-          // untextured material stays a solid white rectangle over the face.
-          setTextureVersion((v) => v + 1);
-        },
+        input,
+        applyTexture,
         undefined,
         () => {
           /* keep the 2D overlay if the texture cannot load */
+          r.plane.visible = false;
         },
       );
     } catch {
@@ -364,17 +627,30 @@ export default function TryOn() {
     const { plane, camera, renderer, scene } = r;
     if (r.width !== width || r.height !== height) setThreeSize(width, height);
 
-    const aspect = source.height && source.width ? source.height / source.width : 0.38;
+    const aspect =
+      (source.naturalHeight || source.height) && (source.naturalWidth || source.width)
+        ? (source.naturalHeight || source.height) / (source.naturalWidth || source.width)
+        : 0.38;
 
     // Same size/position maths as the 2D overlay, converted from image pixels
     // (origin top-left, y down) to Three world units (origin centre, y up).
     const specScale = Number(product?.spec?.tryOnScale || 1);
-    const specOffsetY = Number(product?.spec?.tryOnOffsetY || 0);
-    const drawWidth = Math.max(transform.faceWidth * 1.03 * specScale * scaleAdj, 1);
+    const geometry = overlayGeometryRef.current;
+    const targetFrontWidth = Math.max(transform.faceWidth * 1.03 * specScale * scaleAdj, 1);
+    const drawWidth = geometry?.frontWidth
+      ? targetFrontWidth / geometry.frontWidth
+      : targetFrontWidth;
     const drawHeight = drawWidth * aspect;
     const centerY = transform.drawY ?? transform.centerY;
-    const tx = transform.centerX - width / 2;
-    const ty = -(centerY - height / 2);
+
+    // Shift the plane so the measured lens centre, not the photo's bounding
+    // box, lands on the eye line. The offset rotates with the head tilt.
+    const localX = geometry ? (0.5 - geometry.frontCenterX) * drawWidth : 0;
+    const localY = geometry ? (0.5 - geometry.lensCenterY) * drawHeight : 0;
+    const cos = Math.cos(transform.angle);
+    const sin = Math.sin(transform.angle);
+    const tx = transform.centerX - width / 2 + localX * cos - localY * sin;
+    const ty = -(centerY - height / 2) - (localX * sin + localY * cos);
 
     plane.position.set(tx, ty, 0);
     plane.scale.set(drawWidth, drawHeight, 1);
@@ -419,6 +695,11 @@ export default function TryOn() {
   const modeRef = useRef('VIDEO');
   const smoothRef = useRef(null);
   const rafRef = useRef(null);
+  // The RAF loop calls the newest render function through this ref. Without
+  // it, the loop kept the product/overlay from the render where the camera
+  // started, so choosing another frame did nothing until the camera restarted.
+  const renderVideoFrameRef = useRef(null);
+  const autoStartedRef = useRef(false);
   const streamRef = useRef(null);
   const lastVideoTimeRef = useRef(-1);
 
@@ -440,7 +721,7 @@ export default function TryOn() {
               || (item.tryOnAssetUrl && String(item.tryOnStatus || '').toLowerCase() === 'approved')),
         );
         setProducts(safe);
-        if (!initialProductId && safe.length) {
+        if (!initialProductId && safe.length && !studioMode) {
           const withImage = safe.find((p) => p.imageUrl) || safe[0];
           setSelectedId(String(withImage.pid));
         }
@@ -489,7 +770,7 @@ export default function TryOn() {
       ? product.tryOnAssetUrl
       : null;
     const builtInUrl = Number.isFinite(pid) && tryonFramePids.includes(pid)
-      ? `/frames/${pid}.png?v=3`
+      ? `/frames/${pid}.png?v=4`
       : null;
     const specUrl = product?.spec?.tryOnOverlayUrl;
     const url = uploadedUrl || specUrl || builtInUrl;
@@ -499,6 +780,7 @@ export default function TryOn() {
 
     if (!url) {
       setOverlaySource(null);
+      overlayGeometryRef.current = null;
       setOverlayCut(false);
       setOverlayNotice(
         product ? 'This frame’s photo cannot be overlaid cleanly — pick another frame.' : '',
@@ -512,16 +794,19 @@ export default function TryOn() {
     image.onload = () => {
       if (cancelled) return;
       const source = preCut ? image : buildOverlaySource(image);
+      const geometry = measureFrameGeometry(source);
+      overlayGeometryRef.current = geometry;
       setOverlaySource(source);
       setOverlayCut(true);
       setOverlayNotice('');
-      if (preCut && threeDEnabled && threeReady) {
-        loadFrameTexture(builtInUrl);
+      if (threeDEnabled && threeReady) {
+        loadFrameTexture(source);
       }
     };
     image.onerror = () => {
       if (cancelled) return;
       setOverlaySource(null);
+      overlayGeometryRef.current = null;
       setOverlayCut(false);
       setOverlayNotice('The overlay image could not be loaded.');
     };
@@ -532,14 +817,29 @@ export default function TryOn() {
   }, [product]);
 
   // Keep the 3D frame texture in sync with the selected product, including the
-  // case where 3D becomes ready after the product was chosen.
+  // case where 3D becomes ready after the product was chosen. Supports both
+  // bundled cut-outs and approved uploaded assets, matching the 2D overlay.
   useEffect(() => {
     if (!threeReady) return;
     const pid = Number(selectedId || product?.pid);
-    if (Number.isFinite(pid) && tryonFramePids.includes(pid)) {
-      loadFrameTexture(`/frames/${pid}.png?v=3`);
+    const uploadedUrl = product?.tryOnAssetUrl && !String(product.tryOnAssetUrl).startsWith('/frames/')
+      ? product.tryOnAssetUrl
+      : null;
+    const builtInUrl = Number.isFinite(pid) && tryonFramePids.includes(pid)
+      ? `/frames/${pid}.png?v=4`
+      : null;
+    const url = uploadedUrl || product?.spec?.tryOnOverlayUrl || builtInUrl;
+    // Prefer the already processed overlay (background removed) over the raw
+    // asset URL, so the 3D plane never shows a studio backdrop.
+    const texture = overlaySource || url;
+    if (texture) {
+      loadFrameTexture(texture);
+    } else if (threeRef.current) {
+      threeRef.current.plane.material.map = null;
+      threeRef.current.plane.material.needsUpdate = true;
+      threeRef.current.plane.visible = false;
     }
-  }, [threeReady, selectedId, product]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [threeReady, selectedId, product, overlaySource]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Initialize the face landmarker once
   useEffect(() => {
@@ -625,6 +925,247 @@ export default function TryOn() {
     }
   };
 
+  // Run the fit analysis against the latest frame. Only called from the
+  // tracking loop/photo detector, so it always reads current values from refs.
+  //
+  // Tracking is noisy: a single dropped detection or a small head movement used
+  // to flip the card between "Very Good" and "Hold still", which read as a
+  // blink. Once a reliable verdict exists we keep showing it through short
+  // unstable gaps, and only fall back to the guidance message after ~1.6s.
+  const analyzeFit = (transform, landmarks, width, height, { stable }) => {
+    const inputs = fitInputsRef.current;
+    if (!inputs.product) {
+      lastReliableFitRef.current = null;
+      unstableSinceRef.current = 0;
+      setFitResult((previous) => (previous ? null : previous));
+      return;
+    }
+
+    const next = analyzeTryOnFit({
+      transform,
+      landmarks,
+      width,
+      height,
+      product: inputs.product,
+      scaleAdj: inputs.scaleAdj,
+      overlaySource: inputs.overlaySource,
+      tracking: { stable },
+      recommendedSize: inputs.recommendedSize,
+    });
+
+    if (next.reliable) {
+      lastReliableFitRef.current = next;
+      unstableSinceRef.current = 0;
+      setFitResult(next);
+      return;
+    }
+
+    if (lastReliableFitRef.current) {
+      if (!unstableSinceRef.current) {
+        unstableSinceRef.current = performance.now();
+      }
+      if (performance.now() - unstableSinceRef.current < 2500) {
+        return;
+      }
+      lastReliableFitRef.current = null;
+    }
+    unstableSinceRef.current = 0;
+    setFitResult(next);
+  };
+
+  // Stability gate + face-shape voting + throttled fit analysis. Reliable
+  // feedback and shape results are only reported after several consistent
+  // frames, so a single bad detection never becomes a recommendation.
+  const observeFace = (landmarks, width, height, transform) => {
+    const now = performance.now();
+    const stability = stabilityRef.current;
+
+    if (transform && transform.faceWidth > 0) {
+      const previousWidth = stability.lastWidth;
+      const change = previousWidth > 0
+        ? Math.abs(transform.faceWidth - previousWidth) / transform.faceWidth
+        : 1;
+      if (change < 0.035) stability.frames = Math.min(stability.frames + 1, 90);
+      else stability.frames = Math.max(0, stability.frames - 1);
+      stability.lastWidth = transform.faceWidth;
+    } else {
+      stability.frames = 0;
+      stability.lastWidth = 0;
+    }
+    stability.stable = stability.frames >= 4;
+
+    const sample = shapeSampleRef.current;
+    if (landmarks && now - sample.lastAt >= 700) {
+      sample.lastAt = now;
+      const result = classifyFaceShape(landmarks, width, height);
+      if (result) {
+        const votes = shapeVotesRef.current;
+        votes[result.shape] = (votes[result.shape] || 0) + 1;
+        sample.count += 1;
+        if (sample.count >= 4) {
+          const ranked = Object.entries(votes).sort((a, b) => b[1] - a[1]);
+          const [shape, count] = ranked[0];
+          const total = ranked.reduce((sum, entry) => sum + entry[1], 0);
+          const majority = {
+            shape,
+            confidence: Math.max(62, Math.min(96, Math.round(60 + (count / total) * 38))),
+            explanation: faceShapeExplanation(shape),
+            source: 'detected',
+            updatedAt: new Date().toISOString(),
+          };
+          setFaceShapeResult((previous) => {
+            if (previous?.source === 'manual') return previous;
+            if (previous?.shape === shape && previous?.source === 'detected') return previous;
+            return majority;
+          });
+        }
+      }
+    }
+
+    if (now - stability.lastFitAt >= 650) {
+      stability.lastFitAt = now;
+      analyzeFit(transform, landmarks, width, height, { stable: stability.stable });
+    }
+  };
+
+  const applyManualShape = (shape) => {
+    shapeVotesRef.current = {};
+    shapeSampleRef.current = { count: 0, lastAt: 0 };
+    if (!shape) {
+      clearFaceShape();
+      setFaceShapeResult(null);
+      return;
+    }
+    const result = {
+      shape,
+      confidence: null,
+      explanation: faceShapeExplanation(shape),
+      source: 'manual',
+    };
+    setFaceShapeResult(result);
+  };
+
+  const toggleRememberShape = (checked) => {
+    setRememberShape(checked);
+    if (!checked) clearFaceShape();
+  };
+
+  const resetFaceScan = () => {
+    shapeVotesRef.current = {};
+    shapeSampleRef.current = { count: 0, lastAt: 0 };
+    sizeSamplesRef.current = [];
+    stabilityRef.current = { frames: 0, lastWidth: 0, stable: false, lastFitAt: 0 };
+    lastReliableFitRef.current = null;
+    unstableSinceRef.current = 0;
+    setFaceShapeResult(null);
+    setFitResult(null);
+    clearFaceShape();
+  };
+
+  const retakeScan = () => {
+    resetFaceScan();
+    if (mode === 'photo') {
+      if (photoUrl) URL.revokeObjectURL(photoUrl);
+      setPhotoUrl('');
+      setMode('webcam');
+    }
+    startWebcam();
+  };
+
+  const forgetShape = () => {
+    clearFaceShape();
+    setRememberShape(false);
+    // Keep the in-memory estimate; detection simply stops persisting it.
+  };
+
+  // Swap the frame on the live face without remounting the camera. The render
+  // loop reads the latest product/overlay through a ref, so the new frame
+  // appears on the very next tracked frame.
+  const selectProduct = (pid) => {
+    if (pid == null) return;
+    if (String(pid) === String(selectedIdRef.current)) return;
+    lastReliableFitRef.current = null;
+    unstableSinceRef.current = 0;
+    setFitResult(null);
+    setSelectedId(String(pid));
+  };
+
+  const addToComparison = () => {
+    if (!product || !fitResult?.reliable) return;
+    setComparison((previous) => {
+      const entry = {
+        pid: product.pid,
+        name: product.name,
+        imageUrl: product.imageUrl,
+        rating: fitResult.rating,
+        score: fitResult.score,
+      };
+      const without = previous.filter((item) => item.pid !== product.pid);
+      return [...without, entry].slice(-3);
+    });
+  };
+
+  const tryAnotherFrame = () => {
+    const next = suggestions.find((item) => String(item.pid) !== String(selectedId));
+    if (next) {
+      selectProduct(next.pid);
+      return;
+    }
+    setSuggestionsNonce((value) => value + 1);
+  };
+
+  // Shape-based picks come from the live catalogue endpoint. The assistant
+  // never invents a product, price or availability.
+  useEffect(() => {
+    const shape = faceShapeResult?.shape;
+    if (!shape) {
+      setSuggestions([]);
+      return undefined;
+    }
+    let cancelled = false;
+    setSuggestionsLoading(true);
+    api
+      .get('/api/assistant/recommendations', {
+        params: {
+          shape,
+          category: recoCategory,
+          limit: 12,
+          exclude: selectedId || undefined,
+        },
+      })
+      .then(({ data }) => {
+        if (cancelled) return;
+        // The picker only offers frames that actually have a clean overlay,
+        // either a bundled cutout or an approved upload. Offering a frame that
+        // cannot be drawn would be a false promise.
+        const overlayPids = new Set((tryonFramePids || []).map(Number));
+        const usable = (Array.isArray(data) ? data : []).filter(
+          (item) => item.imageUrl
+            && (overlayPids.has(Number(item.pid)) || item.tryOnReady),
+        );
+        setSuggestions(usable.slice(0, 10));
+        // In the split studio the first recommended frame becomes the live
+        // preview, so the customer lands on a real suggestion straight away.
+        // When the category changes, swap to the first frame of that category
+        // instead of leaving the previous category on the face.
+        if (studioMode && usable.length) {
+          const current = String(selectedIdRef.current || '');
+          if (!current || !usable.some((item) => String(item.pid) === current)) {
+            selectProduct(usable[0].pid);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSuggestions([]);
+      })
+      .finally(() => {
+        if (!cancelled) setSuggestionsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [faceShapeResult?.shape, suggestionsNonce, recoCategory]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const drawOverlay = (ctx, landmarks, width, height, { mirror = false, smooth = false, draw = true } = {}) => {
     const transform = computeGlassesTransform(landmarks, width, height, { mirror });
     if (!transform) return { drawn: false, transform: null };
@@ -648,15 +1189,27 @@ export default function TryOn() {
 
     const specScale = Number(product?.spec?.tryOnScale || 1);
     const specOffsetY = Number(product?.spec?.tryOnOffsetY || 0);
+    const geometry = overlayGeometryRef.current;
     // A frame front is roughly as wide as the face between the cheekbones.
-    const drawWidth = faceWidth * 1.03 * specScale * scaleAdj;
+    // When the cut-out includes long temples, scale by the visible front width
+    // instead of the whole photo so the lenses stay face-sized.
+    const targetFrontWidth = faceWidth * 1.03 * specScale * scaleAdj;
+    const drawWidth = geometry?.frontWidth
+      ? targetFrontWidth / geometry.frontWidth
+      : targetFrontWidth;
     const source = overlaySource;
     const aspect =
       source == null
         ? 0.38
-        : (source.height && source.width ? source.height / source.width : 0.38);
+        : (source.naturalHeight || source.height) && (source.naturalWidth || source.width)
+          ? (source.naturalHeight || source.height) / (source.naturalWidth || source.width)
+          : 0.38;
     const drawHeight = drawWidth * aspect;
     const drawY = centerY + faceWidth * (specOffsetY * 0.2 + yAdj * 0.25);
+    // Align the measured lens centre with the eye midpoint rather than the
+    // centre of the photo's bounding box.
+    const anchorX = geometry ? -geometry.frontCenterX * drawWidth : -drawWidth / 2;
+    const anchorY = geometry ? -geometry.lensCenterY * drawHeight : -drawHeight / 2;
 
     if (draw) {
       ctx.save();
@@ -664,7 +1217,7 @@ export default function TryOn() {
       ctx.translate(centerX, drawY);
       ctx.rotate(angle);
       if (source) {
-        ctx.drawImage(source, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+        ctx.drawImage(source, anchorX, anchorY, drawWidth, drawHeight);
       } else {
         // Fallback guide so users still get positional feedback while an image loads.
         const lensRadius = eyeSpan * 0.38;
@@ -726,16 +1279,17 @@ export default function TryOn() {
             // WebGL plane draw the frame, so skip the 2D image draw but keep
             // the video preview visible underneath.
             const use3D = threeDEnabled && threeReady;
+            const threeHasFrame = Boolean(threeRef.current?.plane?.visible);
             const result = drawOverlay(ctx, faces[0], width, height, {
               mirror: true,
               smooth: true,
-              draw: !use3D,
+              draw: !use3D || !threeHasFrame,
             });
             const transform = result.transform;
             const drawn = result.drawn;
             if (transform && transform.faceWidth > 0) {
-              const size = recommendSize(transform.faceWidth, width);
-              recordRecommendation(size, 'high');
+              const measured = stabiliseSize(transform.faceWidth, transform.eyeSpan);
+              recordRecommendation(measured.size, 'high', measured.mm);
             }
             if (use3D && transform) {
               updateThreeFrame(transform, faceMatrix, width, height, overlaySource);
@@ -745,16 +1299,28 @@ export default function TryOn() {
                 ? 'Face detected — tracking in real time.'
                 : 'Face detected. Move slightly closer to measure your eyes.'
             );
+            observeFace(faces[0], width, height, transform);
           } else {
             smoothRef.current = null;
             setMessage('No face detected. Center your face and ensure good lighting.');
+            observeFace(null, width, height, null);
           }
         } catch {
           /* keep the video preview running even if a frame fails */
         }
       }
     }
-    rafRef.current = requestAnimationFrame(renderVideoFrame);
+  }
+  // Always call the latest version from the animation loop.
+  renderVideoFrameRef.current = renderVideoFrame;
+
+  const startRenderLoop = () => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    const tick = () => {
+      renderVideoFrameRef.current?.();
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
   };
 
   const startWebcam = async () => {
@@ -777,17 +1343,33 @@ export default function TryOn() {
       }
       smoothRef.current = null;
       lastVideoTimeRef.current = -1;
+      stabilityRef.current = { frames: 0, lastWidth: 0, stable: false, lastFitAt: 0 };
+      shapeVotesRef.current = {};
+      shapeSampleRef.current = { count: 0, lastAt: 0 };
+      sizeSamplesRef.current = [];
+      lastReliableFitRef.current = null;
+      unstableSinceRef.current = 0;
+      setFitResult(null);
       const vw = videoRef.current?.videoWidth || 0;
       const vh = videoRef.current?.videoHeight || 0;
       if (vw && vh) setPreviewAspect(`${vw} / ${vh}`);
       setStatus('running');
       setMessage('Camera active. Looking for your face…');
-      rafRef.current = requestAnimationFrame(renderVideoFrame);
+      startRenderLoop();
     } catch {
       setError('Could not access the camera. Allow camera permission or switch to photo upload.');
       setStatus('ready');
     }
   };
+
+  // In the split results page the camera should be live immediately, so the
+  // customer sees a recommended frame on their face without pressing Start.
+  useEffect(() => {
+    if (!studioMode || !autoStart || autoStartedRef.current) return;
+    if (status !== 'ready' || !landmarkerRef.current) return;
+    autoStartedRef.current = true;
+    startWebcam();
+  }, [studioMode, autoStart, status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handlePhotoUpload = (event) => {
     const file = event.target.files?.[0];
@@ -796,6 +1378,13 @@ export default function TryOn() {
     setCartMessage('');
     stopWebcam();
     smoothRef.current = null;
+    stabilityRef.current = { frames: 0, lastWidth: 0, stable: false, lastFitAt: 0 };
+    shapeVotesRef.current = {};
+    shapeSampleRef.current = { count: 0, lastAt: 0 };
+    sizeSamplesRef.current = [];
+    lastReliableFitRef.current = null;
+    unstableSinceRef.current = 0;
+    setFitResult(null);
     setStatus('ready');
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     setPhotoUrl(URL.createObjectURL(file));
@@ -831,22 +1420,29 @@ export default function TryOn() {
       const faceMatrix = detection?.facialTransformationMatrices?.[0];
       if (faces.length > 0) {
         const use3D = threeDEnabled && threeReady;
+        const threeHasFrame = Boolean(threeRef.current?.plane?.visible);
         const result = drawOverlay(ctx, faces[0], width, height, {
           mirror: false,
           smooth: false,
-          draw: !use3D,
+          draw: !use3D || !threeHasFrame,
         });
         const transform = result.transform;
-        const drawn = result.drawn;
         if (transform && transform.faceWidth > 0) {
-          const size = recommendSize(transform.faceWidth, width);
-          recordRecommendation(size, 'high');
+          const measured = stabiliseSize(transform.faceWidth, transform.eyeSpan);
+          recordRecommendation(measured.size, 'high', measured.mm);
         }
         if (use3D && transform) {
           updateThreeFrame(transform, faceMatrix, width, height, overlaySource);
         }
+        const shapeResult = classifyFaceShape(faces[0], width, height);
+        if (shapeResult) {
+          const detected = { ...shapeResult, source: 'detected' };
+          setFaceShapeResult((previous) => (previous?.source === 'manual' ? previous : detected));
+        }
+        analyzeFit(transform, faces[0], width, height, { stable: true });
         setMessage('Face detected on your photo.');
       } else {
+        analyzeFit(null, null, width, height, { stable: false });
         setMessage('No face detected in this photo. Try a front-facing photo with even lighting.');
       }
     } catch {
@@ -904,17 +1500,19 @@ export default function TryOn() {
   const priceAvailable = product ? (product.priceAvailable || Number(product.price) > 0) : false;
 
   return (
-    <div>
-      <div className="page-header">
-        <div>
-          <span className="eyebrow">Fit studio</span>
-          <h1 style={{ marginTop: '.6rem' }}>Virtual Try-On</h1>
-          <p className="muted" style={{ margin: 0 }}>
-            Real-time face tracking with your camera, or upload a front-facing photo.
-          </p>
+    <div className={studioMode ? 'studio-shell' : undefined}>
+      {!studioMode && (
+        <div className="page-header">
+          <div>
+            <span className="eyebrow">Fit studio</span>
+            <h1 style={{ marginTop: '.6rem' }}>Virtual Try-On</h1>
+            <p className="muted" style={{ margin: 0 }}>
+              Real-time face tracking with your camera, or upload a front-facing photo.
+            </p>
+          </div>
+          <div className="pill">{overlayCut ? 'Transparent overlay ready' : 'Overlay ready'}</div>
         </div>
-        <div className="pill">{overlayCut ? 'Transparent overlay ready' : 'Overlay ready'}</div>
-      </div>
+      )}
 
       {overlayNotice && (
         <div className="alert info" style={{ marginBottom: '1rem' }}>
@@ -922,10 +1520,17 @@ export default function TryOn() {
         </div>
       )}
 
+      {scanRequested && !faceShapeResult && (
+        <div className="alert info" style={{ marginBottom: '1rem' }}>
+          Face scan mode: start the camera and hold still for a moment. Eyvi will estimate your face
+          shape, then suggest real frames. Nothing is uploaded or saved unless you opt in.
+        </div>
+      )}
+
       {recommendedSize && (
-        <div className="card" style={{ marginBottom: '1rem' }}>
+        <div className={`card size-card${studioMode ? ' size-card-studio' : ''}`} style={{ marginBottom: '1rem' }}>
           <div className="card-body" style={{ display: 'flex', gap: '.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <div style={{ fontWeight: 650 }}>Recommended frame size</div>
+            <div style={{ fontWeight: 650 }}>Your estimated frame size</div>
             <span
               className="pill"
               style={{
@@ -939,11 +1544,16 @@ export default function TryOn() {
               {recommendedSize} — {sizeLabel(recommendedSize)}
             </span>
             <span className="muted" style={{ fontSize: '.88rem' }}>{sizeMm(recommendedSize)}</span>
+            {faceWidthMm && (
+              <span className="muted" style={{ fontSize: '.82rem' }}>
+                ≈ {faceWidthMm} mm face width
+              </span>
+            )}
             <span
               className="muted"
               style={{ fontSize: '.82rem', marginLeft: '.35rem' }}
             >
-              {recommendationConfidence === 'high' ? 'Measured from your face' : 'Estimate'}
+              {recommendationConfidence === 'high' ? 'Measured live' : 'Estimate'}
             </span>
             <button
               className="btn btn-outline btn-sm"
@@ -952,8 +1562,9 @@ export default function TryOn() {
               Browse {sizeLabel(recommendedSize)} frames
             </button>
             <div className="form-hint" style={{ marginTop: '.35rem', flexBasis: '100%' }}>
-              Approximate fit suggestion only — actual comfort may vary. You can confirm or change
-              the size on the product page before adding to cart.
+              Estimated from the ratio between your cheekbones and pupils, scaled with an average
+              adult pupil distance of {ASSUMED_IPD_MM} mm. This is a fit guide, not an optical
+              measurement — confirm the size before ordering.
             </div>
           </div>
         </div>
@@ -965,7 +1576,8 @@ export default function TryOn() {
         </div>
       )}
 
-      <div className="tryon-layout">
+      <div className={`tryon-layout${studioMode ? ' studio-layout' : ''}`}>
+        <div className="tryon-preview-col" style={{ display: 'grid', gap: '1rem', alignContent: 'start' }}>
         <div className="card">
           <div className="card-body">
             <div
@@ -1004,6 +1616,17 @@ export default function TryOn() {
                   display: 'block',
                 }}
               />
+              {studioMode && fitResult?.reliable && (
+                <div className="studio-fit-badge" aria-live="polite">
+                  <span className={`pill fit-pill tone-${fitResult.tone}`}>{fitResult.rating}</span>
+                  <span className="studio-fit-score">{fitResult.score}/100</span>
+                </div>
+              )}
+              {studioMode && status === 'running' && !fitResult?.reliable && (
+                <div className="studio-fit-badge studio-fit-badge-hint" aria-live="polite">
+                  <span className="pill">Measuring fit…</span>
+                </div>
+              )}
               {mode === 'photo' && photoUrl && (
                 <img
                   ref={photoImgRef}
@@ -1116,22 +1739,176 @@ export default function TryOn() {
           </div>
         </div>
 
-        <div style={{ display: 'grid', gap: '1rem', alignContent: 'start' }}>
-          <div className="card">
+        {!scanRequested && (
+        <div className="card">
+          <div className="card-body">
+            <div className="fit-header">
+              <h3 style={{ margin: 0 }}>Fit feedback</h3>
+              {fitResult?.reliable && (
+                <span className={`pill fit-pill tone-${fitResult.tone}`}>{fitResult.rating}</span>
+              )}
+            </div>
+
+            {!product ? (
+              <p className="muted" style={{ margin: '.5rem 0 0' }}>
+                Choose a frame to see how it fits.
+              </p>
+            ) : fitResult?.reliable ? (
+              <>
+                <p className="fit-summary">
+                  {fitResult.summary}{' '}
+                  <span className="muted">Fit score {fitResult.score}/100.</span>
+                </p>
+                <ul className="fit-reasons">
+                  {fitResult.reasons.map((reason) => (
+                    <li key={reason.key} className={`tone-${reason.tone}`}>
+                      <span className="fit-reason-label">{reason.label}</span>
+                      <span>{reason.detail}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="fit-actions">
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={tryAnotherFrame}
+                    disabled={suggestionsLoading || (!suggestions.length && !faceShapeResult)}
+                  >
+                    Try another frame
+                  </button>
+                  <button className="btn btn-secondary btn-sm" onClick={addToComparison}>
+                    Add to comparison
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="muted" style={{ margin: '.5rem 0 0' }}>
+                {fitResult?.summary
+                  || 'Start the camera or upload a photo with your whole face visible to get fit feedback.'}
+              </p>
+            )}
+
+            {comparison.length > 0 && (
+              <div className="fit-comparison">
+                <div className="fit-comparison-head">
+                  <strong>Comparison</strong>
+                  <button className="link-btn" onClick={() => setComparison([])}>Clear</button>
+                </div>
+                <div className="fit-comparison-list">
+                  {comparison.map((item) => (
+                    <button
+                      key={item.pid}
+                      className="fit-compare-item"
+                      onClick={() => selectProduct(item.pid)}
+                    >
+                      {item.imageUrl && <img src={item.imageUrl} alt="" />}
+                      <span className="fit-compare-name">{item.name}</span>
+                      <span className={`fit-dot tone-${RATING_TONE[item.rating] || 'accent'}`}>
+                        {item.rating}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <p className="form-hint" style={{ marginBottom: 0 }}>
+              {fitResult?.disclaimer
+                || 'Fit feedback is a visual estimate from camera landmarks, not an optical measurement.'}
+            </p>
+          </div>
+        </div>
+        )}
+        </div>
+
+        <div className="tryon-side-col" style={{ display: 'grid', gap: '1rem', alignContent: 'start' }}>
+          <div className="card side-shape">
+            <div className="card-body">
+              <h3 style={{ marginTop: 0 }}>Face shape</h3>
+              {faceShapeResult ? (
+                <div className="shape-result">
+                  <div className="shape-result-head">
+                    <span className="pill shape-pill">{faceShapeResult.shape}</span>
+                    <span className="muted">
+                      {faceShapeResult.source === 'manual'
+                        ? 'Set manually'
+                        : faceShapeResult.confidence
+                          ? `${faceShapeResult.confidence}% confidence`
+                          : 'Estimated'}
+                    </span>
+                  </div>
+                  <p className="shape-explanation">
+                    {faceShapeResult.explanation
+                      || faceShapeExplanation(faceShapeResult.shape)}
+                  </p>
+                  <div className="shape-actions">
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => eyvi.openWith('Find frames for my face', {
+                        faceShape: faceShapeResult.shape,
+                      })}
+                    >
+                      Ask Eyvi
+                    </button>
+                    <button className="btn btn-outline btn-sm" onClick={retakeScan}>Retake</button>
+                    <button className="btn btn-outline btn-sm" onClick={forgetShape}>
+                      Forget saved shape
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="muted" style={{ marginTop: 0 }}>
+                  Scan your face to estimate a shape, or choose one manually. Photos stay on this
+                  device.
+                </p>
+              )}
+
+              <div className="field" style={{ marginTop: '.75rem' }}>
+                <label htmlFor="face-shape-select">Set manually</label>
+                <select
+                  id="face-shape-select"
+                  className="input"
+                  value={faceShapeResult?.shape || ''}
+                  onChange={(event) => applyManualShape(event.target.value)}
+                >
+                  <option value="">— Not set —</option>
+                  {FACE_SHAPE_OPTIONS.map((shape) => (
+                    <option key={shape} value={shape}>{shape}</option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="checkbox-line">
+                <input
+                  type="checkbox"
+                  checked={rememberShape}
+                  onChange={(event) => toggleRememberShape(event.target.checked)}
+                />
+                Remember my face shape on this device
+              </label>
+              <p className="form-hint" style={{ marginBottom: 0 }}>
+                I never upload or store your photo or face data. Only the shape label is saved, and
+                only when you tick this box.
+              </p>
+            </div>
+          </div>
+
+          <div className="card side-picker">
             <div className="card-body">
               <h3 style={{ marginTop: 0 }}>Choose a frame</h3>
-              <select className="input" key={products.length} value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
-                <option value="">— Select a product —</option>
-                {framesByCategory.map((group) => (
-                  <optgroup key={group.category} label={`${group.category} (${group.items.length})`}>
-                    {group.items.map((item) => (
-                      <option key={item.pid} value={item.pid}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+              {!studioMode && (
+                <select className="input" key={products.length} value={selectedId} onChange={(event) => selectProduct(event.target.value)}>
+                  <option value="">— Select a product —</option>
+                  {framesByCategory.map((group) => (
+                    <optgroup key={group.category} label={`${group.category} (${group.items.length})`}>
+                      {group.items.map((item) => (
+                        <option key={item.pid} value={item.pid}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              )}
 
               {product && (
                 <div style={{ marginTop: '.75rem', display: 'grid', gap: '.5rem' }}>
@@ -1185,7 +1962,91 @@ export default function TryOn() {
             </div>
           </div>
 
-          <div className="card">
+          {faceShapeResult?.shape && (
+            <div className="card side-picks">
+              <div className="card-body">
+                <div className="side-picks-head">
+                  <h3 style={{ marginTop: 0 }}>
+                    Frames for a {faceShapeResult.shape.toLowerCase()} face
+                  </h3>
+                  <div className="scan-segmented" role="group" aria-label="Frame category">
+                    <button
+                      type="button"
+                      className={recoCategory === 'spectacles' ? 'active' : ''}
+                      aria-pressed={recoCategory === 'spectacles'}
+                      onClick={() => setRecoCategory('spectacles')}
+                    >
+                      Spectacles
+                    </button>
+                    <button
+                      type="button"
+                      className={recoCategory === 'sunglasses' ? 'active' : ''}
+                      aria-pressed={recoCategory === 'sunglasses'}
+                      onClick={() => setRecoCategory('sunglasses')}
+                    >
+                      Sunglasses
+                    </button>
+                  </div>
+                </div>
+                {suggestionsLoading ? (
+                  <p className="muted" style={{ margin: 0 }}>Finding real frames…</p>
+                ) : suggestions.length ? (
+                  <div className={`shape-picks${studioMode ? ' shape-picks-studio' : ''}`}>
+                    {suggestions.map((item) => (
+                      <div
+                        key={item.pid}
+                        className={`shape-pick${String(item.pid) === String(selectedId) ? ' is-live' : ''}`}
+                      >
+                        {item.imageUrl ? (
+                          <img src={item.imageUrl} alt={item.name} />
+                        ) : (
+                          <div className="shape-pick-placeholder">No image</div>
+                        )}
+                        <div className="shape-pick-body">
+                          <strong>{item.name}</strong>
+                          <span className="muted">
+                            {item.priceAvailable ? formatCurrency(item.price) : 'Price not set'}
+                          </span>
+                          {item.frameSize && (
+                            <span className="shape-pick-size">
+                              Listed size: {String(item.frameSize).replace(/,/g, ' · ')}
+                            </span>
+                          )}
+                          <span className="shape-pick-reason">{item.rationale}</span>
+                        </div>
+                        <div className="shape-pick-actions">
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${String(item.pid) === String(selectedId) ? 'btn-primary' : 'btn-outline'}`}
+                            onClick={() => selectProduct(item.pid)}
+                          >
+                            {String(item.pid) === String(selectedId)
+                              ? (status === 'running' ? 'On your face' : 'Selected')
+                              : 'Try on'}
+                          </button>
+                          <Link className="btn btn-outline btn-sm" to={`/products/${item.pid}`}>
+                            View
+                          </Link>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="muted" style={{ margin: 0 }}>
+                    No matching frames are available right now. Try another style or browse the
+                    full collection.
+                  </p>
+                )}
+                <p className="form-hint" style={{ marginBottom: 0 }}>
+                  Every card comes from the live Eyvora catalogue — real images, prices and
+                  availability. Style ranking uses frame names and silhouette, not invented
+                  measurements.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="card side-adjust">
             <div className="card-body form-grid">
               <h3 style={{ margin: 0 }}>Fit adjustments</h3>
               <div className="field">
@@ -1240,7 +2101,7 @@ export default function TryOn() {
             </div>
           </div>
 
-          <div className="card">
+          <div className="card side-tips">
             <div className="card-body">
               <h3 style={{ marginTop: 0 }}>Tips for a good fit</h3>
               <ul style={{ margin: 0, paddingLeft: '1.1rem', color: 'var(--muted)', display: 'grid', gap: '.3rem' }}>

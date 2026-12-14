@@ -20,4 +20,17 @@ public final class CurrentUser {
     public static Integer uid() {
         return require().uid();
     }
+
+    /**
+     * Returns the signed-in uid, or {@code null} for an anonymous request.
+     * Used by public endpoints (such as the assistant) that must still expose
+     * personal data only when a valid JWT is present.
+     */
+    public static Integer uidOrNull() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !(authentication.getPrincipal() instanceof AuthUser user)) {
+            return null;
+        }
+        return user.uid();
+    }
 }
