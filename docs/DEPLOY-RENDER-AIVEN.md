@@ -8,6 +8,26 @@ Target layout:
 | Frontend (Vite) | Render static site | `https://eyvora-web.onrender.com` |
 | MySQL 8.4 | Aiven | `<host>:<port>` |
 
+**Status: deployed and verified (2026-12-14).**
+
+| | |
+|---|---|
+| Store | <https://eyvora-web.onrender.com> |
+| API | <https://eyvora-api.onrender.com> |
+| Health | <https://eyvora-api.onrender.com/actuator/health> |
+| Render project | `prj-dcfpqkmtlv9c73edi2eg` (services `srv-dcfq526tlv9c73eehi50`, `srv-dcfq55nb9u1s73cjg7ng`) |
+| Aiven | `mysql-17679128-anaghank1204-44d0.d.aivencloud.com:28728`, database `eyvora` |
+| Admin | `admin@eyvora.local` (password set at deploy time; change it after first login) |
+
+> **JVM memory lesson:** this app needs ~99 MB of metaspace after startup. The free Render
+> instance has 512 MB, so `-XX:MaxMetaspaceSize=96m` makes every DB request fail with
+> `java.lang.OutOfMemoryError: Metaspace` while `/actuator/health` still returns `UP`.
+> The working flags (in `backend/Dockerfile` and `render.yaml`) are
+> `-Xmx280m -Xms128m -XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=192m -XX:+UseSerialGC -XX:MaxDirectMemorySize=32m`.
+> If you shrink the heap further, watch the Render logs for `OutOfMemoryError`.
+
+The steps below are kept as the from-scratch runbook.
+
 Files already prepared for this:
 
 - `render.yaml` — blueprint for both Render services

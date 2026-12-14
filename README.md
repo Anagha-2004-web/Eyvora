@@ -13,6 +13,21 @@ Full-stack eyewear e-commerce application inspired by Lenskart, built on the **e
 
 **New here? Start with [`docs/LOCAL-SETUP.md`](docs/LOCAL-SETUP.md)** — database → backend → frontend → admin → payments → Try-On → deployment, with commands.
 
+## Live deployment
+
+| | |
+|---|---|
+| Storefront | <https://eyvora-web.onrender.com> |
+| API | <https://eyvora-api.onrender.com/actuator/health> |
+| Database | Aiven MySQL 8.4 (`eyvora`) |
+| Admin login | `admin@eyvora.local` |
+
+Hosting is Render (API Docker service + static SPA) and Aiven (MySQL); the full runbook,
+environment variables and troubleshooting live in
+[`docs/DEPLOY-RENDER-AIVEN.md`](docs/DEPLOY-RENDER-AIVEN.md). The API runs on the free
+plan, so it sleeps after ~15 minutes of inactivity (the first request then takes 30–60 s),
+uploads are ephemeral, and outbound SMTP is blocked.
+
 ## Database (important)
 
 - Uses the existing database: **`eyvora`**. No new database, no table duplication, no drops/recreates.
