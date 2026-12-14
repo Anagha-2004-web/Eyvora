@@ -349,7 +349,9 @@ public class ProductService {
             }
         }
         if (ids.isEmpty()) {
-            return Map.of();
+            // HashMap (unlike Map.of) tolerates a null key lookup: legacy
+            // products have dealer_id = NULL and callers do dealerMap.get(null).
+            return new HashMap<>();
         }
         Map<Integer, Dealer> map = new HashMap<>();
         for (Dealer dealer : dealers.findAllById(ids)) {
