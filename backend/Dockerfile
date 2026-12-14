@@ -18,7 +18,8 @@ ENV UPLOAD_DIR=/app/uploads
 
 USER eyvora
 EXPOSE 8080
-# Render injects PORT; the app reads ${PORT:8080}. Keep the heap inside the
-# 512 MB free instance: 300 MB heap + ~96 MB metaspace + thread stacks.
-ENV JAVA_OPTS="-Xmx300m -XX:MaxMetaspaceSize=96m -XX:+UseSerialGC"
+# Render injects PORT; the app reads ${PORT:8080}. Keep the whole JVM inside
+# the 512 MB free instance. Measured on this app: ~99 MB metaspace after
+# startup, so a 96 MB cap aborts requests with OutOfMemoryError: Metaspace.
+ENV JAVA_OPTS="-Xmx280m -Xms128m -XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=192m -XX:+UseSerialGC -XX:MaxDirectMemorySize=32m"
 ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar /app/app.jar"]

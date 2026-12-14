@@ -68,8 +68,10 @@ services:
       - key: STORE_URL
         sync: false          # https://eyvora-web.onrender.com
       # --- JVM: stay inside the 512 MB free instance ---------------------
+      # Metaspace needs ~99 MB for this app; capping it lower causes
+      # "OutOfMemoryError: Metaspace" on the first database request.
       - key: JAVA_OPTS
-        value: -Xmx300m -XX:MaxMetaspaceSize=96m -XX:+UseSerialGC
+        value: -Xmx280m -Xms128m -XX:MetaspaceSize=128m -XX:MaxMetaspaceSize=192m -XX:+UseSerialGC -XX:MaxDirectMemorySize=32m
 
   # ---------------------------------------------------------------------
   # Frontend (Vite static site)  ->  https://eyvora-web.onrender.com
