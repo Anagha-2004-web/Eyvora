@@ -1,0 +1,38 @@
+name: Keep Render API awake
+
+# Render's free web services spin down after ~15 minutes without traffic,
+# and the next request then waits 30-60 s for a cold start (which is what
+# makes the first sign-in feel like it "hangs for a minute").
+#
+# This job pings the public health endpoint every 5 minutes so the instance
+# stays warm. GitHub may delay scheduled runs by a few minutes under load,
+# but the 15-minute idle window absorbs that.
+#
+# Note: GitHub disables scheduled workflows after 60 days without repository
+# activity; re-enable it with the "Enable workflow" button if that happens.
+# On a paid Render instance this file can simply be deleted.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping /actuator/health
+        run: |
+          for attempt in 1 2 3; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 90 \
+              https://eyvora-api.onrender.com/actuator/health || true)
+            echo "attempt $attempt -> HTTP $code"
+            if [ "$code" = "200" ]; then
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "API did not return 200; leaving it for the next scheduled run."
